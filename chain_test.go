@@ -39,7 +39,7 @@ func TestChainBuildRaw(t *testing.T) {
 	}
 }
 
-func TestChainMove(t *testing.T) {
+func TestChainStartAndChoices(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
@@ -49,18 +49,24 @@ func TestChainMove(t *testing.T) {
 	corpus := [][]string{{"a", "b", "c"}}
 	chain.Build(corpus)
 
-	// Valid state should return a token
-	state := []string{"a", "b"}
-	tok, err := chain.Move(state)
+	// Valid state should expose its outgoing choices
+	walk, err := chain.Start([]string{"a", "b"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if tok != "c" {
-		t.Errorf("expected 'c', got %q", tok)
+	choices, err := walk.Choices()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(choices) != 1 || choices[0].Token != "c" {
+		t.Errorf("expected single choice 'c', got %v", choices)
 	}
 
 	// Invalid state should return wrapped ErrStateNotFound
-	_, err = chain.Move([]string{"nonexistent"})
+	badWalk, err := chain.Start([]string{"nonexistent"})
+	if err == nil {
+		_, err = badWalk.Choices()
+	}
 	if err == nil {
 		t.Fatal("expected error for nonexistent state")
 	}

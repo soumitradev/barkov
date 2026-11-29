@@ -19,11 +19,12 @@ type edgeCount struct {
 }
 
 type transitionTable[T comparable] struct {
-	ids     map[string]stateID
-	counts  []map[T]edgeCount
-	support []uint32
-	backoff []stateID
-	key     func([]T) string
+	ids           map[string]stateID
+	counts        []map[T]edgeCount
+	followerOrder [][]T // reproducible order in which we saw followers, so that builds are deterministic
+	support       []uint32
+	backoff       []stateID
+	key           func([]T) string
 }
 
 func (t *transitionTable[T]) intern(window []T) stateID {
@@ -34,13 +35,17 @@ func (t *transitionTable[T]) intern(window []T) stateID {
 	id := stateID(len(t.counts))
 	t.ids[key] = id
 	t.counts = append(t.counts, make(map[T]edgeCount))
+	t.followerOrder = append(t.followerOrder, nil)
 	t.support = append(t.support, 0)
 	t.backoff = append(t.backoff, deadState)
 	return id
 }
 
 func (t *transitionTable[T]) record(from stateID, follow T, next stateID, weight uint32) {
-	entry := t.counts[from][follow]
+	entry, exists := t.counts[from][follow]
+	if !exists {
+		t.followerOrder[from] = append(t.followerOrder[from], follow)
+	}
 	entry.count += weight
 	t.support[from]++
 	entry.next = next
@@ -113,14 +118,15 @@ func resolveBackoff[T comparable](table *transitionTable[T], minSupport uint32) 
 	return resolved
 }
 
-func flattenEdges[T comparable](counts []map[T]edgeCount) ([]compiledNode, []Edge[T], []stateID) {
+func flattenEdges[T comparable](counts []map[T]edgeCount, followerOrder [][]T) ([]compiledNode, []Edge[T], []stateID) {
 	nodes := make([]compiledNode, len(counts))
 	var edges []Edge[T]
 	var nexts []stateID
 	for id, followers := range counts {
 		edgeOffset := uint32(len(edges))
 		var total uint32
-		for token, entry := range followers {
+		for _, token := range followerOrder[id] {
+			entry := followers[token]
 			total += entry.count
 			edges = append(edges, Edge[T]{
 				Token:     token,

@@ -38,7 +38,7 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 
 	table := countTransitions(corpus, cfg)
 	resolved := resolveBackoff(table, cfg.MinSupport)
-	nodes, edges, nexts := flattenEdges(table.counts)
+	nodes, edges, nexts := flattenEdges(table.counts, table.followerOrder)
 	return &CompiledChain[T]{
 		nodes:        nodes,
 		edges:        edges,
@@ -61,20 +61,6 @@ func (c *CompiledChain[T]) Start(seed []T) (Walk[T], error) {
 		return nil, err
 	}
 	return &compiledWalk[T]{chain: c, state: id}, nil
-}
-
-func (c *CompiledChain[T]) Move(state []T) (T, error) {
-	w, err := c.Start(state)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	choices, err := w.Choices()
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return choices[pickChoice(choices)].Token, nil
 }
 
 func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {

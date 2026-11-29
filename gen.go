@@ -58,11 +58,17 @@ func initState[T comparable](stateSize int, begin T, seed []T) []T {
 	return state
 }
 
-func pickChoice[T comparable](edges []Edge[T]) int {
+func pickChoice[T comparable](edges []Edge[T], rng *rand.Rand) int {
 	if len(edges) == 1 {
 		return 0
 	}
-	roll := rand.Uint32N(edges[len(edges)-1].CumWeight)
+	total := edges[len(edges)-1].CumWeight
+	var roll uint32
+	if rng != nil {
+		roll = rng.Uint32N(total)
+	} else {
+		roll = rand.Uint32N(total)
+	}
 	if len(edges) <= 16 {
 		for i := range edges {
 			if edges[i].CumWeight > roll {
@@ -105,7 +111,7 @@ func genSingle[T comparable](
 		if err != nil {
 			return nil, err
 		}
-		idx := pickChoice(choices)
+		idx := pickChoice(choices, cfg.rng)
 		next := choices[idx].Token
 		if next == sentinels.End {
 			return out, nil
@@ -166,7 +172,7 @@ func genIterSingle[T comparable](
 				yield(zero, err)
 				return
 			}
-			idx := pickChoice(choices)
+			idx := pickChoice(choices, cfg.rng)
 			next := choices[idx].Token
 			if next == sentinels.End {
 				return

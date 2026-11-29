@@ -2,8 +2,6 @@ package barkov
 
 import (
 	"fmt"
-	"math/rand/v2"
-	"sort"
 	"strings"
 )
 
@@ -149,17 +147,6 @@ func (c *Chain[T]) Start(seed []T) (Walk[T], error) {
 	return newWindowWalk(c.StateSize, c.sentinels.Begin, seed, c.distribution), nil
 }
 
-// Move transitions from a state to the chosen next token
-// Returns ErrStateNotFound (wrapped with the state) if the state doesn't exist
-func (c *Chain[T]) Move(state []T) (T, error) {
-	keys, cumDist, err := c.distribution(state)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return keys[chooseToken32(cumDist)], nil
-}
-
 // distribution returns the transition distribution P(next | state)
 // The begin state is cached
 func (c *Chain[T]) distribution(state []T) ([]T, []uint32, error) {
@@ -196,13 +183,6 @@ func calculateCumDist[T comparable](next map[T]uint32) ([]T, []uint32) {
 		cumDist = append(cumDist, total)
 	}
 	return keys, cumDist
-}
-
-func chooseToken32(cumDist []uint32) int {
-	choiceNum := rand.Uint32N(cumDist[len(cumDist)-1])
-	return sort.Search(len(cumDist), func(i int) bool {
-		return cumDist[i] > choiceNum
-	})
 }
 
 // InitChain is syntax sugar for a default string chain

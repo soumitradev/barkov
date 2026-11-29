@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"math/rand/v2"
 	"sync"
 )
 
@@ -24,11 +25,14 @@ func genThreaded[T comparable](
 	resultCh := make(chan result, cfg.parallelism)
 	var wg sync.WaitGroup
 
-	workerCfg := genConfig[T]{
-		seed:      cfg.seed,
-		validator: cfg.validator,
-	}
 	for range cfg.parallelism {
+		workerCfg := genConfig[T]{
+			seed:      cfg.seed,
+			validator: cfg.validator,
+		}
+		if cfg.rng != nil {
+			workerCfg.rng = rand.New(rand.NewPCG(cfg.rng.Uint64(), cfg.rng.Uint64()))
+		}
 		wg.Go(func() {
 			tokens, err := genSingle(workerCtx, chain, workerCfg)
 			select {

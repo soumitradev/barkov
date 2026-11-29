@@ -3,6 +3,7 @@ package barkov_test
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -81,12 +82,16 @@ func TestCompileBackoffToMinStateSize(t *testing.T) {
 
 	c := barkov.Compile(corpus, stringCompileCfg(1, 3, 1))
 	// Never seen as a 3-gram or 2-gram; only "brown" exists at order 1.
-	next, err := c.Move([]string{"fox", "the", "brown"})
+	walk, err := c.Start([]string{"fox", "the", "brown"})
 	if err != nil {
-		t.Fatalf("Move: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
-	if next != "fox" && next != "dog" {
-		t.Errorf("Move = %q, want fox or dog", next)
+	choices, err := walk.Choices()
+	if err != nil {
+		t.Fatalf("Choices: %v", err)
+	}
+	if len(choices) != 2 || choices[0].Token != "fox" || choices[1].Token != "dog" {
+		t.Errorf("Choices = %v, want [fox, dog]", choices)
 	}
 }
 
@@ -100,20 +105,17 @@ func TestCompileRespectsMinSupport(t *testing.T) {
 
 	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 2))
 	// Order 2 ("alpha", "beta") has support 1 (< 2) and leads only to "rare".
-	// Order 1 ("beta") has support 4 (>= 2) and leads to "common" 3/4 of the time.
-	sawCommon := false
-	for range 40 {
-		next, err := c.Move([]string{"alpha", "beta"})
-		if err != nil {
-			t.Fatalf("Move: %v", err)
-		}
-		if next == "common" {
-			sawCommon = true
-			break
-		}
+	// Order 1 ("beta") has support 4 (>= 2) and leads to "rare" (1) and "common" (3).
+	walk, err := c.Start([]string{"alpha", "beta"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
 	}
-	if !sawCommon {
-		t.Fatal("Move never backed off past low-support order-2 state to order-1")
+	choices, err := walk.Choices()
+	if err != nil {
+		t.Fatalf("Choices: %v", err)
+	}
+	if len(choices) != 2 || choices[0].Token != "rare" || choices[1].Token != "common" || choices[1].CumWeight != 4 {
+		t.Errorf("Choices = %v, want backed-off [rare(1), common(3)]", choices)
 	}
 }
 
@@ -123,10 +125,10 @@ func TestCompileDistinguishesInsufficientSupportFromNotFound(t *testing.T) {
 	}
 	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 3))
 
-	if _, err := c.Move([]string{"one", "two"}); !errors.Is(err, barkov.ErrInsufficientSupport) {
+	if _, err := c.Start([]string{"one", "two"}); !errors.Is(err, barkov.ErrInsufficientSupport) {
 		t.Errorf("seen low-support state: got %v, want ErrInsufficientSupport", err)
 	}
-	if _, err := c.Move([]string{"ghost", "phantom"}); !errors.Is(err, barkov.ErrStateNotFound) {
+	if _, err := c.Start([]string{"ghost", "phantom"}); !errors.Is(err, barkov.ErrStateNotFound) {
 		t.Errorf("unseen state: got %v, want ErrStateNotFound", err)
 	}
 }
@@ -173,5 +175,40 @@ func TestWeightedTrainingAppliesWeightsWithoutInflatingSupport(t *testing.T) {
 	}).Build(corpus)
 	if ch.Model["beta"]["boosted"] != 10 || ch.Model["beta"]["normal"] != 1 || ch.Model["beta"]["ignored"] != 0 {
 		t.Errorf("Chain weighted Model[beta] = %v, want boosted=10 normal=1", ch.Model["beta"])
+	}
+}
+
+func TestCompileWithRNGIsReproducibleAcrossRebuilds(t *testing.T) {
+	corpus := [][]string{
+		{"the", "quick", "brown", "fox"},
+		{"the", "quick", "red", "fox"},
+		{"the", "lazy", "brown", "dog"},
+		{"the", "lazy", "red", "cat"},
+		{"a", "fast", "fox", "jumps"},
+	}
+
+	c1 := barkov.Compile(corpus, stringCompileCfg(1, 3, 1))
+	c2 := barkov.Compile(corpus, stringCompileCfg(1, 3, 1))
+
+	r1 := rand.New(rand.NewPCG(42, 99))
+	r2 := rand.New(rand.NewPCG(42, 99))
+	for i := range 25 {
+		got1, err := barkov.Gen(context.Background(), c1, barkov.WithRNG[string](r1))
+		if err != nil {
+			t.Fatalf("Gen c1[%d]: %v", i, err)
+		}
+		got2, err := barkov.Gen(context.Background(), c2, barkov.WithRNG[string](r2))
+		if err != nil {
+			t.Fatalf("Gen c2[%d]: %v", i, err)
+		}
+		if !slices.Equal(got1, got2) {
+			t.Fatalf("iter %d: c1=%v != c2=%v (edge order or RNG not deterministic)", i, got1, got2)
+		}
+	}
+
+	// Parallel generation with WithRNG must remain race-free.
+	rPar := rand.New(rand.NewPCG(7, 8))
+	if _, err := barkov.Gen(context.Background(), c1, barkov.WithParallelism[string](4), barkov.WithRNG[string](rPar)); err != nil {
+		t.Fatalf("parallel Gen with RNG: %v", err)
 	}
 }

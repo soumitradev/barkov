@@ -65,13 +65,3 @@ func (cc *CompressedChain[T]) distribution(state []T) ([]T, []uint32, error) {
 	cumDist := cc.CumDist[idx.Offset : idx.Offset+idx.Count]
 	return choices, cumDist, nil
 }
-
-// Move transitions from a state to a randomly chosen next token
-func (cc *CompressedChain[T]) Move(state []T) (T, error) {
-	choices, cumDist, err := cc.distribution(state)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return choices[chooseToken32(cumDist)], nil
-}
