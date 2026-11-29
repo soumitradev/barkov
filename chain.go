@@ -34,7 +34,8 @@ type Chain[T comparable] struct {
 	key       func(state []T) string
 	weight    func(i int) uint32
 
-	beginEdges []Edge[T]
+	followerOrder map[string][]T
+	beginEdges    []Edge[T]
 }
 
 // chainWalk implements Walk[T] for Chain without copying the cached begin edges
@@ -50,11 +51,12 @@ func (w *chainWalk[T]) Choices() ([]Edge[T], error) {
 		w.current = w.chain.beginEdges
 		return w.current, nil
 	}
-	followers, ok := w.chain.Model[w.chain.key(w.state)]
+	stateKey := w.chain.key(w.state)
+	followers, ok := w.chain.Model[stateKey]
 	if !ok {
 		return nil, fmt.Errorf("barkov: state %v not in model: %w", w.state, ErrStateNotFound)
 	}
-	w.scratch = appendEdges(w.scratch[:0], followers)
+	w.scratch = appendEdges(w.scratch[:0], followers, w.chain.followerOrder[stateKey])
 	w.current = w.scratch
 	return w.current, nil
 }
@@ -75,11 +77,12 @@ func addUint32Sat(a, b uint32) uint32 {
 // Make a chain with a config
 func NewChain[T comparable](cfg ChainConfig[T]) *Chain[T] {
 	return &Chain[T]{
-		Model:     make(map[string]map[T]uint32),
-		StateSize: cfg.StateSize,
-		sentinels: cfg.Sentinels,
-		key:       cfg.Key,
-		weight:    cfg.Weight,
+		Model:         make(map[string]map[T]uint32),
+		StateSize:     cfg.StateSize,
+		sentinels:     cfg.Sentinels,
+		key:           cfg.Key,
+		weight:        cfg.Weight,
+		followerOrder: make(map[string][]T),
 	}
 }
 
@@ -116,10 +119,15 @@ func (c *Chain[T]) Build(corpus [][]T) *Chain[T] {
 			state := c.key(items[i : i+c.StateSize])
 			follow := items[i+c.StateSize]
 
-			if _, ok := c.Model[state]; !ok {
-				c.Model[state] = make(map[T]uint32)
+			followers, ok := c.Model[state]
+			if !ok {
+				followers = make(map[T]uint32)
+				c.Model[state] = followers
 			}
-			c.Model[state][follow] = addUint32Sat(c.Model[state][follow], w)
+			if _, seen := followers[follow]; !seen {
+				c.followerOrder[state] = append(c.followerOrder[state], follow)
+			}
+			followers[follow] = addUint32Sat(followers[follow], w)
 		}
 	}
 
@@ -134,7 +142,7 @@ func (c *Chain[T]) precomputeBeginState() {
 	}
 	key := c.key(beginSeq)
 	if choices, ok := c.Model[key]; ok {
-		c.beginEdges = appendEdges(make([]Edge[T], 0, len(choices)), choices)
+		c.beginEdges = appendEdges(make([]Edge[T], 0, len(choices)), choices, c.followerOrder[key])
 	}
 }
 
@@ -159,8 +167,19 @@ func (c *Chain[T]) isBeginState(state []T) bool {
 	return true
 }
 
-func appendEdges[T comparable](dst []Edge[T], next map[T]uint32) []Edge[T] {
+func appendEdges[T comparable](dst []Edge[T], next map[T]uint32, followerOrder []T) []Edge[T] {
 	var total uint32
+	if len(followerOrder) > 0 {
+		for _, k := range followerOrder {
+			v := next[k]
+			if v == 0 {
+				continue
+			}
+			total = addUint32Sat(total, v)
+			dst = append(dst, Edge[T]{Token: k, CumWeight: total})
+		}
+		return dst
+	}
 	for k, v := range next {
 		total = addUint32Sat(total, v)
 		dst = append(dst, Edge[T]{Token: k, CumWeight: total})

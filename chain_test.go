@@ -1,8 +1,11 @@
 package barkov
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -120,5 +123,44 @@ func TestJoinKeyDistinguishesStates(t *testing.T) {
 			t.Errorf("%v and %v share key %q", prev, state, key)
 		}
 		seen[key] = state
+	}
+}
+
+func TestChainWithRNGIsReproducibleAcrossRebuilds(t *testing.T) {
+	corpus := [][]string{
+		{"a", "b", "c", "d"},
+		{"a", "b", "e", "f"},
+		{"a", "g", "h", "i"},
+		{"b", "c", "e", "g"},
+		{"b", "d", "f", "h"},
+		{"c", "a", "b", "d"},
+	}
+
+	c1 := InitChain(1).Build(corpus)
+	c2 := InitChain(1).Build(corpus)
+
+	r1 := rand.New(rand.NewPCG(42, 99))
+	r2 := rand.New(rand.NewPCG(42, 99))
+	r3 := rand.New(rand.NewPCG(42, 99))
+
+	for i := range 50 {
+		got1, err := Gen(context.Background(), c1, WithRNG[string](r1))
+		if err != nil {
+			t.Fatalf("c1 gen %d: %v", i, err)
+		}
+		gotSame, err := Gen(context.Background(), c1, WithRNG[string](r2))
+		if err != nil {
+			t.Fatalf("c1 repeat gen %d: %v", i, err)
+		}
+		got2, err := Gen(context.Background(), c2, WithRNG[string](r3))
+		if err != nil {
+			t.Fatalf("c2 gen %d: %v", i, err)
+		}
+		if !slices.Equal(got1, gotSame) {
+			t.Fatalf("gen %d on same chain diverged: %v vs %v", i, got1, gotSame)
+		}
+		if !slices.Equal(got1, got2) {
+			t.Fatalf("gen %d across rebuilds diverged: %v vs %v", i, got1, got2)
+		}
 	}
 }
