@@ -60,15 +60,11 @@ func (v *Vocabulary) InternCorpus(corpus [][]string) [][]TokenID {
 	return res
 }
 
-type Chain struct {
-	*barkov.CompiledChain[TokenID]
-}
-
 func Build(stateSize int, corpus [][]TokenID) *barkov.CompiledChain[TokenID] {
 	return barkov.Compile(corpus, barkov.CompileConfig[TokenID]{
-		StateSize: stateSize,
-		Sentinels: barkov.Sentinels[TokenID]{Begin: BEGIN_TOKEN, End: END_TOKEN},
-		Key:       packedKey,
+		MaxStateSize: stateSize,
+		Sentinels:    barkov.Sentinels[TokenID]{Begin: BEGIN_TOKEN, End: END_TOKEN},
+		Key:          packedKey,
 	})
 }
 

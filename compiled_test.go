@@ -10,11 +10,13 @@ import (
 	"github.com/soumitradev/barkov/v2"
 )
 
-func stringCompileCfg(stateSize int) barkov.CompileConfig[string] {
+func stringCompileCfg(minOrder, maxOrder int, minSupport uint32) barkov.CompileConfig[string] {
 	return barkov.CompileConfig[string]{
-		StateSize: stateSize,
-		Sentinels: barkov.Sentinels[string]{Begin: barkov.BEGIN, End: barkov.END},
-		Key:       func(s []string) string { return strings.Join(s, barkov.SEP) },
+		MinStateSize: minOrder,
+		MaxStateSize: maxOrder,
+		MinSupport:   minSupport,
+		Sentinels:    barkov.Sentinels[string]{Begin: barkov.BEGIN, End: barkov.END},
+		Key:          func(s []string) string { return strings.Join(s, barkov.SEP) },
 	}
 }
 
@@ -25,7 +27,7 @@ func TestCompileStringCorpusEndToEnd(t *testing.T) {
 		{"the", "lazy", "dog"},
 	}
 
-	c := barkov.Compile(corpus, stringCompileCfg(2))
+	c := barkov.Compile(corpus, stringCompileCfg(0, 2, 0))
 	for range 30 {
 		out, err := barkov.Gen(context.Background(), c)
 		if err != nil {
@@ -48,7 +50,7 @@ func TestCompileSeededGeneration(t *testing.T) {
 		{"the", "lazy", "dog"},
 	}
 
-	c := barkov.Compile(corpus, stringCompileCfg(2))
+	c := barkov.Compile(corpus, stringCompileCfg(0, 2, 0))
 
 	out, err := barkov.Gen(context.Background(), c, barkov.WithSeed([]string{"the", "quick"}))
 	if err != nil {
@@ -65,8 +67,66 @@ func TestCompileSeededGeneration(t *testing.T) {
 }
 
 func TestCompileEmptyCorpusReturnsNotFound(t *testing.T) {
-	c := barkov.Compile([][]string{}, stringCompileCfg(2))
+	c := barkov.Compile([][]string{}, stringCompileCfg(0, 2, 0))
 	if _, err := barkov.Gen(context.Background(), c); !errors.Is(err, barkov.ErrStateNotFound) {
 		t.Errorf("empty corpus Gen: got %v, want ErrStateNotFound", err)
+	}
+}
+
+func TestCompileBackoffToMinStateSize(t *testing.T) {
+	corpus := [][]string{
+		{"the", "quick", "brown", "fox"},
+		{"a", "slow", "brown", "dog"},
+	}
+
+	c := barkov.Compile(corpus, stringCompileCfg(1, 3, 1))
+	// Never seen as a 3-gram or 2-gram; only "brown" exists at order 1.
+	next, err := c.Move([]string{"fox", "the", "brown"})
+	if err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	if next != "fox" && next != "dog" {
+		t.Errorf("Move = %q, want fox or dog", next)
+	}
+}
+
+func TestCompileRespectsMinSupport(t *testing.T) {
+	corpus := [][]string{
+		{"alpha", "beta", "rare"},
+		{"gamma", "beta", "common"},
+		{"delta", "beta", "common"},
+		{"epsilon", "beta", "common"},
+	}
+
+	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 2))
+	// Order 2 ("alpha", "beta") has support 1 (< 2) and leads only to "rare".
+	// Order 1 ("beta") has support 4 (>= 2) and leads to "common" 3/4 of the time.
+	sawCommon := false
+	for range 40 {
+		next, err := c.Move([]string{"alpha", "beta"})
+		if err != nil {
+			t.Fatalf("Move: %v", err)
+		}
+		if next == "common" {
+			sawCommon = true
+			break
+		}
+	}
+	if !sawCommon {
+		t.Fatal("Move never backed off past low-support order-2 state to order-1")
+	}
+}
+
+func TestCompileDistinguishesInsufficientSupportFromNotFound(t *testing.T) {
+	corpus := [][]string{
+		{"one", "two", "three"},
+	}
+	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 3))
+
+	if _, err := c.Move([]string{"one", "two"}); !errors.Is(err, barkov.ErrInsufficientSupport) {
+		t.Errorf("seen low-support state: got %v, want ErrInsufficientSupport", err)
+	}
+	if _, err := c.Move([]string{"ghost", "phantom"}); !errors.Is(err, barkov.ErrStateNotFound) {
+		t.Errorf("unseen state: got %v, want ErrStateNotFound", err)
 	}
 }
