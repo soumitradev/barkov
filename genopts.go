@@ -27,7 +27,9 @@ func WithParallelism[T comparable](n int) GenOption[T] {
 	return func(c *genConfig[T]) { c.parallelism = n }
 }
 
-// WithRNG overrides the random source for deterministic generation
+// WithRNG overrides the random source for deterministic single-threaded generation
+// WithParallelism(>1) needs a thread-safe RNG so it derives its own RNG
+// This means it's also non-deterministic because the first worker to finish wins
 func WithRNG[T comparable](r *rand.Rand) GenOption[T] {
 	return func(c *genConfig[T]) { c.rng = r }
 }

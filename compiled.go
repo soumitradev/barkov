@@ -38,6 +38,7 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 
 	table := countTransitions(corpus, cfg)
 	resolved := resolveBackoff(table, cfg.MinSupport)
+	pruneDeadEnds(table, resolved, cfg.Sentinels.End)
 	nodes, edges, nexts := flattenEdges(table.counts, table.followerOrder)
 	return &CompiledChain[T]{
 		nodes:        nodes,
@@ -79,13 +80,15 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 	for order := c.maxStateSize; order >= c.minStateSize; order-- {
 		suffix := padded[len(padded)-order:]
 		id, ok := c.stateIDs[c.key(suffix)]
-		if !ok || c.nodes[id].edgeCount == 0 {
+		if !ok {
 			continue
 		}
 		if c.resolved[id] != deadState {
 			return c.resolved[id], nil
 		}
-		sawLowSupport = true
+		if id != 0 {
+			sawLowSupport = true
+		}
 	}
 	if sawLowSupport {
 		return deadState, fmt.Errorf("barkov: state %v: %w", seed, ErrInsufficientSupport)

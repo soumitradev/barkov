@@ -11,6 +11,7 @@ type Edge[T comparable] struct {
 }
 
 // Walk allows you to walk states, see choices and probabilities at each step
+// The slice returned by Choices is read-only and valid until the next Advance
 type Walk[T comparable] interface {
 	Choices() ([]Edge[T], error)
 	Advance(i int)

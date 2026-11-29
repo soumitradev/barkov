@@ -104,8 +104,8 @@ func TestCompileRespectsMinSupport(t *testing.T) {
 	}
 
 	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 2))
-	// Order 2 ("alpha", "beta") has support 1 (< 2) and leads only to "rare".
-	// Order 1 ("beta") has support 4 (>= 2) and leads to "rare" (1) and "common" (3).
+	// Order 2 ("alpha", "beta") has support 1 (< 2) and backs off to order 1 ("beta").
+	// "rare" has support 1 (< 2) so its dead-end edge is pruned; only "common" survives.
 	walk, err := c.Start([]string{"alpha", "beta"})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -114,8 +114,28 @@ func TestCompileRespectsMinSupport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Choices: %v", err)
 	}
-	if len(choices) != 2 || choices[0].Token != "rare" || choices[1].Token != "common" || choices[1].CumWeight != 4 {
-		t.Errorf("Choices = %v, want backed-off [rare(1), common(3)]", choices)
+	if len(choices) != 1 || choices[0].Token != "common" || choices[0].CumWeight != 3 {
+		t.Errorf("Choices = %v, want [common(3)] after backing off and pruning dead end", choices)
+	}
+}
+
+func TestCompilePrunesDeadEndsSoWalksNeverFailMidway(t *testing.T) {
+	corpus := [][]string{
+		{"the", "quick", "deadend"},
+		{"the", "quick", "alive"},
+		{"a", "slow", "alive"},
+	}
+
+	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 2))
+	rng := rand.New(rand.NewPCG(1, 2))
+	for i := range 200 {
+		out, err := barkov.Gen(context.Background(), c, barkov.WithRNG[string](rng))
+		if err != nil {
+			t.Fatalf("walk %d failed mid-way: %v", i, err)
+		}
+		if !slices.Equal(out, []string{"the", "quick", "alive"}) {
+			t.Fatalf("walk %d = %v, want [the quick alive]", i, out)
+		}
 	}
 }
 
@@ -138,8 +158,10 @@ func TestWeightedTrainingAppliesWeightsWithoutInflatingSupport(t *testing.T) {
 		{"alpha", "beta", "boosted"},
 		{"gamma", "beta", "normal"},
 		{"delta", "beta", "ignored"},
+		{"x", "boosted"},
+		{"y", "normal"},
 	}
-	weights := []uint32{10, 1, 0}
+	weights := []uint32{10, 1, 0, 1, 1}
 
 	cfg := stringCompileCfg(1, 2, 2)
 	cfg.Weight = func(i int) uint32 { return weights[i] }

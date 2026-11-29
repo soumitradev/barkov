@@ -2,6 +2,7 @@ package barkov
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -33,46 +34,42 @@ type Chain[T comparable] struct {
 	key       func(state []T) string
 	weight    func(i int) uint32
 
-	beginChoices []T
-	beginCumDist []uint32
+	beginEdges []Edge[T]
 }
 
-// windowWalk implements Walk[T] for any fixed-window chain whose distribution
-// is looked up from the sliding state slice.
-type windowWalk[T comparable] struct {
-	state []T
-	// dist is a cumulative distr function that returns the distr of the next token choices for the state
-	dist    func([]T) ([]T, []uint32, error)
-	choices []Edge[T]
+// chainWalk implements Walk[T] for Chain without copying the cached begin edges
+type chainWalk[T comparable] struct {
+	chain   *Chain[T]
+	state   []T
+	scratch []Edge[T]
+	current []Edge[T]
 }
 
-func newWindowWalk[T comparable](
-	stateSize int,
-	begin T,
-	seed []T,
-	dist func([]T) ([]T, []uint32, error),
-) *windowWalk[T] {
-	return &windowWalk[T]{
-		state: initState(stateSize, begin, seed),
-		dist:  dist,
+func (w *chainWalk[T]) Choices() ([]Edge[T], error) {
+	if w.chain.isBeginState(w.state) && len(w.chain.beginEdges) > 0 {
+		w.current = w.chain.beginEdges
+		return w.current, nil
 	}
+	followers, ok := w.chain.Model[w.chain.key(w.state)]
+	if !ok {
+		return nil, fmt.Errorf("barkov: state %v not in model: %w", w.state, ErrStateNotFound)
+	}
+	w.scratch = appendEdges(w.scratch[:0], followers)
+	w.current = w.scratch
+	return w.current, nil
 }
 
-func (w *windowWalk[T]) Choices() ([]Edge[T], error) {
-	tokens, cumDist, err := w.dist(w.state)
-	if err != nil {
-		return nil, err
-	}
-	w.choices = w.choices[:0]
-	for i, tok := range tokens {
-		w.choices = append(w.choices, Edge[T]{Token: tok, CumWeight: cumDist[i]})
-	}
-	return w.choices, nil
-}
-
-func (w *windowWalk[T]) Advance(i int) {
+func (w *chainWalk[T]) Advance(i int) {
 	copy(w.state, w.state[1:])
-	w.state[len(w.state)-1] = w.choices[i].Token
+	w.state[len(w.state)-1] = w.current[i].Token
+}
+
+// Safe way to add uint32s to prevent overflow
+func addUint32Sat(a, b uint32) uint32 {
+	if a > math.MaxUint32-b {
+		return math.MaxUint32
+	}
+	return a + b
 }
 
 // Make a chain with a config
@@ -122,7 +119,7 @@ func (c *Chain[T]) Build(corpus [][]T) *Chain[T] {
 			if _, ok := c.Model[state]; !ok {
 				c.Model[state] = make(map[T]uint32)
 			}
-			c.Model[state][follow] += w
+			c.Model[state][follow] = addUint32Sat(c.Model[state][follow], w)
 		}
 	}
 
@@ -137,28 +134,17 @@ func (c *Chain[T]) precomputeBeginState() {
 	}
 	key := c.key(beginSeq)
 	if choices, ok := c.Model[key]; ok {
-		c.beginChoices, c.beginCumDist = calculateCumDist(choices)
+		c.beginEdges = appendEdges(make([]Edge[T], 0, len(choices)), choices)
 	}
 }
 
 // Implements Transitioner[T]
 func (c *Chain[T]) Sentinels() Sentinels[T] { return c.sentinels }
 func (c *Chain[T]) Start(seed []T) (Walk[T], error) {
-	return newWindowWalk(c.StateSize, c.sentinels.Begin, seed, c.distribution), nil
-}
-
-// distribution returns the transition distribution P(next | state)
-// The begin state is cached
-func (c *Chain[T]) distribution(state []T) ([]T, []uint32, error) {
-	if c.isBeginState(state) && len(c.beginChoices) > 0 {
-		return c.beginChoices, c.beginCumDist, nil
-	}
-	choices, ok := c.Model[c.key(state)]
-	if !ok {
-		return nil, nil, fmt.Errorf("barkov: state %v not in model: %w", state, ErrStateNotFound)
-	}
-	keys, cumDist := calculateCumDist(choices)
-	return keys, cumDist, nil
+	return &chainWalk[T]{
+		chain: c,
+		state: initState(c.StateSize, c.sentinels.Begin, seed),
+	}, nil
 }
 
 func (c *Chain[T]) isBeginState(state []T) bool {
@@ -173,16 +159,13 @@ func (c *Chain[T]) isBeginState(state []T) bool {
 	return true
 }
 
-func calculateCumDist[T comparable](next map[T]uint32) ([]T, []uint32) {
-	keys := make([]T, 0, len(next))
-	cumDist := make([]uint32, 0, len(next))
+func appendEdges[T comparable](dst []Edge[T], next map[T]uint32) []Edge[T] {
 	var total uint32
 	for k, v := range next {
-		total += v
-		keys = append(keys, k)
-		cumDist = append(cumDist, total)
+		total = addUint32Sat(total, v)
+		dst = append(dst, Edge[T]{Token: k, CumWeight: total})
 	}
-	return keys, cumDist
+	return dst
 }
 
 // InitChain is syntax sugar for a default string chain

@@ -10,7 +10,7 @@ import (
 
 var testCorpus [][]string
 var testChain *Chain[string]
-var testCompressed *CompressedChain[string]
+var testCompiled *CompiledChain[string]
 var testValidator func([]string) bool
 var testSeedTokens []string
 
@@ -55,7 +55,11 @@ func init() {
 	}
 
 	testChain = InitChain(4).Build(testCorpus)
-	testCompressed = testChain.Compress()
+	testCompiled = Compile(testCorpus, CompileConfig[string]{
+		MaxStateSize: 4,
+		Sentinels:    Sentinels[string]{Begin: BEGIN, End: END},
+		Key:          joinKey,
+	})
 
 	testValidator = novelNGrams(testCorpus, testChain.StateSize+2)
 
@@ -86,7 +90,7 @@ func init() {
 	}
 }
 
-// --- Build / Compress ---
+// --- Build / Compile ---
 
 func BenchmarkBuild(b *testing.B) {
 	for b.Loop() {
@@ -94,11 +98,14 @@ func BenchmarkBuild(b *testing.B) {
 	}
 }
 
-func BenchmarkCompress(b *testing.B) {
-	chain := InitChain(4).Build(testCorpus)
-	b.ResetTimer()
+func BenchmarkCompile(b *testing.B) {
+	cfg := CompileConfig[string]{
+		MaxStateSize: 4,
+		Sentinels:    Sentinels[string]{Begin: BEGIN, End: END},
+		Key:          joinKey,
+	}
 	for b.Loop() {
-		chain.Compress()
+		Compile(testCorpus, cfg)
 	}
 }
 
@@ -107,7 +114,14 @@ func BenchmarkCompress(b *testing.B) {
 func BenchmarkGen(b *testing.B) {
 	ctx := context.Background()
 	for b.Loop() {
-		Gen(ctx, testCompressed)
+		Gen(ctx, testCompiled)
+	}
+}
+
+func BenchmarkGenChain(b *testing.B) {
+	ctx := context.Background()
+	for b.Loop() {
+		Gen(ctx, testChain)
 	}
 }
 
@@ -115,7 +129,7 @@ func BenchmarkGenIter(b *testing.B) {
 	ctx := context.Background()
 	for b.Loop() {
 		var out []string
-		for tok, err := range GenIter(ctx, testCompressed) {
+		for tok, err := range GenIter(ctx, testCompiled) {
 			if err != nil {
 				break
 			}
@@ -128,21 +142,21 @@ func BenchmarkGenIter(b *testing.B) {
 func BenchmarkGenWithValidator(b *testing.B) {
 	ctx := context.Background()
 	for b.Loop() {
-		Gen(ctx, testCompressed, WithValidator(testValidator))
+		Gen(ctx, testCompiled, WithValidator(testValidator))
 	}
 }
 
 func BenchmarkGenThreaded(b *testing.B) {
 	ctx := context.Background()
 	for b.Loop() {
-		Gen(ctx, testCompressed, WithValidator(testValidator), WithParallelism[string](8))
+		Gen(ctx, testCompiled, WithValidator(testValidator), WithParallelism[string](8))
 	}
 }
 
 func BenchmarkGenWithSeed(b *testing.B) {
 	ctx := context.Background()
 	for b.Loop() {
-		Gen(ctx, testCompressed, WithSeed(testSeedTokens))
+		Gen(ctx, testCompiled, WithSeed(testSeedTokens))
 	}
 }
 

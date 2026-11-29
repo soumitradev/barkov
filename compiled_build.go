@@ -46,7 +46,7 @@ func (t *transitionTable[T]) record(from stateID, follow T, next stateID, weight
 	if !exists {
 		t.followerOrder[from] = append(t.followerOrder[from], follow)
 	}
-	entry.count += weight
+	entry.count = addUint32Sat(entry.count, weight)
 	t.support[from]++
 	entry.next = next
 	t.counts[from][follow] = entry
@@ -118,6 +118,68 @@ func resolveBackoff[T comparable](table *transitionTable[T], minSupport uint32) 
 	return resolved
 }
 
+// pruneDeadEnds runs a reverse BFS from End and removes any transition that cannot reach End
+// Returns distToEnd[id] (minimum steps to reach End, 0 = unreachable)
+func pruneDeadEnds[T comparable](table *transitionTable[T], resolved []stateID, end T) []uint8 {
+	numStates := len(table.counts)
+	distToEnd := make([]uint8, numStates)
+	revEdges := make([][]stateID, numStates)
+	queue := make([]stateID, 0, numStates)
+
+	for id, followers := range table.counts {
+		state := stateID(id)
+		if resolved[state] != state {
+			continue
+		}
+		for token, entry := range followers {
+			if token == end {
+				if distToEnd[state] == 0 {
+					distToEnd[state] = 1
+					queue = append(queue, state)
+				}
+			} else if entry.next != deadState {
+				revEdges[entry.next] = append(revEdges[entry.next], state)
+			}
+		}
+	}
+
+	for head := 0; head < len(queue); head++ {
+		cur := queue[head]
+		nextDist := distToEnd[cur]
+		if nextDist < 255 {
+			nextDist++
+		}
+		for _, prev := range revEdges[cur] {
+			if distToEnd[prev] == 0 {
+				distToEnd[prev] = nextDist
+				queue = append(queue, prev)
+			}
+		}
+	}
+
+	// Drop edges that cannot reach End and keep followerOrder in sync
+	for id, followers := range table.counts {
+		kept := table.followerOrder[id][:0]
+		for _, token := range table.followerOrder[id] {
+			entry := followers[token]
+			reachable := token == end || (entry.next != deadState && distToEnd[entry.next] > 0)
+			if reachable {
+				kept = append(kept, token)
+			} else {
+				delete(followers, token)
+			}
+		}
+		table.followerOrder[id] = kept
+	}
+
+	for id, target := range resolved {
+		if target != deadState && distToEnd[target] == 0 {
+			resolved[id] = deadState
+		}
+	}
+	return distToEnd
+}
+
 func flattenEdges[T comparable](counts []map[T]edgeCount, followerOrder [][]T) ([]compiledNode, []Edge[T], []stateID) {
 	nodes := make([]compiledNode, len(counts))
 	var edges []Edge[T]
@@ -127,7 +189,7 @@ func flattenEdges[T comparable](counts []map[T]edgeCount, followerOrder [][]T) (
 		var total uint32
 		for _, token := range followerOrder[id] {
 			entry := followers[token]
-			total += entry.count
+			total = addUint32Sat(total, entry.count)
 			edges = append(edges, Edge[T]{
 				Token:     token,
 				CumWeight: total,
