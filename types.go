@@ -4,9 +4,21 @@ const BEGIN = "</BEGIN/>"
 const SEP = "</SEP/>"
 const END = "</END/>"
 
+// Edge is one possible next token and its cumulative weight within Choices()
+type Edge[T comparable] struct {
+	Token     T
+	CumWeight uint32
+}
+
+// Walk allows you to walk states, see choices and probabilities at each step
+type Walk[T comparable] interface {
+	Choices() ([]Edge[T], error)
+	Advance(i int)
+}
+
 type Transitioner[T comparable] interface {
 	Sentinels() Sentinels[T]
-	Walk(state []T) (func() (T, error), error)
+	Start(seed []T) (Walk[T], error)
 }
 
 type errorCause string

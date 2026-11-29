@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"math/rand/v2"
+	"sort"
 )
 
 // GenIter streams tokens from a generation attempt as an iter.Seq2
@@ -56,12 +58,27 @@ func initState[T comparable](stateSize int, begin T, seed []T) []T {
 	return state
 }
 
+func pickChoice[T comparable](edges []Edge[T]) int {
+	if len(edges) == 1 {
+		return 0
+	}
+	roll := rand.Uint32N(edges[len(edges)-1].CumWeight)
+	if len(edges) <= 16 {
+		for i := range edges {
+			if edges[i].CumWeight > roll {
+				return i
+			}
+		}
+	}
+	return sort.Search(len(edges), func(i int) bool { return edges[i].CumWeight > roll })
+}
+
 func genSingle[T comparable](
 	ctx context.Context,
 	chain Transitioner[T],
 	cfg genConfig[T],
 ) ([]T, error) {
-	step, err := chain.Walk(cfg.seed)
+	walk, err := chain.Start(cfg.seed)
 	if err != nil {
 		return nil, err
 	}
@@ -84,10 +101,12 @@ func genSingle[T comparable](
 			}
 		}
 
-		next, err := step()
+		choices, err := walk.Choices()
 		if err != nil {
 			return nil, err
 		}
+		idx := pickChoice(choices)
+		next := choices[idx].Token
 		if next == sentinels.End {
 			return out, nil
 		}
@@ -95,6 +114,7 @@ func genSingle[T comparable](
 		if cfg.validator != nil && !cfg.validator(out) {
 			return nil, fmt.Errorf("barkov: n-gram failed validation: %w", ErrSentenceFailedValidation)
 		}
+		walk.Advance(idx)
 	}
 }
 
@@ -104,7 +124,7 @@ func genIterSingle[T comparable](
 	cfg genConfig[T],
 ) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		step, err := chain.Walk(cfg.seed)
+		walk, err := chain.Start(cfg.seed)
 		if err != nil {
 			var zero T
 			yield(zero, err)
@@ -140,12 +160,14 @@ func genIterSingle[T comparable](
 				}
 			}
 
-			next, err := step()
+			choices, err := walk.Choices()
 			if err != nil {
 				var zero T
 				yield(zero, err)
 				return
 			}
+			idx := pickChoice(choices)
+			next := choices[idx].Token
 			if next == sentinels.End {
 				return
 			}
@@ -160,6 +182,7 @@ func genIterSingle[T comparable](
 			if !yield(next, nil) {
 				return
 			}
+			walk.Advance(idx)
 		}
 	}
 }

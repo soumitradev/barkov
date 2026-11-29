@@ -103,24 +103,25 @@ func resolveBackoff[T comparable](table *transitionTable[T], minSupport uint32) 
 	return resolved
 }
 
-func flattenEdges[T comparable](counts []map[T]edgeCount) ([]compiledNode, []compiledEdge[T]) {
+func flattenEdges[T comparable](counts []map[T]edgeCount) ([]compiledNode, []Edge[T], []stateID) {
 	nodes := make([]compiledNode, len(counts))
-	var edges []compiledEdge[T]
+	var edges []Edge[T]
+	var nexts []stateID
 	for id, followers := range counts {
-		edgeStart := uint32(len(edges))
+		edgeOffset := uint32(len(edges))
 		var total uint32
 		for token, entry := range followers {
 			total += entry.count
-			edges = append(edges, compiledEdge[T]{
-				cumWeight: total,
-				token:     token,
-				next:      entry.next,
+			edges = append(edges, Edge[T]{
+				Token:     token,
+				CumWeight: total,
 			})
+			nexts = append(nexts, entry.next)
 		}
 		nodes[id] = compiledNode{
-			edgeOffset: edgeStart,
-			edgeCount:  uint32(len(edges)) - edgeStart,
+			edgeOffset: edgeOffset,
+			edgeCount:  uint32(len(edges)) - edgeOffset,
 		}
 	}
-	return nodes, edges
+	return nodes, edges, nexts
 }

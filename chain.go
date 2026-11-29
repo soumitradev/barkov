@@ -36,23 +36,42 @@ type Chain[T comparable] struct {
 	beginCumDist []uint32
 }
 
-// walkWindow is a helper function to help define Walk easily
-func walkWindow[T comparable](
+// windowWalk implements Walk[T] for any fixed-window chain whose distribution
+// is looked up from the sliding state slice.
+type windowWalk[T comparable] struct {
+	state []T
+	// dist is a cumulative distr function that returns the distr of the next token choices for the state
+	dist    func([]T) ([]T, []uint32, error)
+	choices []Edge[T]
+}
+
+func newWindowWalk[T comparable](
 	stateSize int,
 	begin T,
 	seed []T,
-	move func([]T) (T, error),
-) func() (T, error) {
-	state := initState(stateSize, begin, seed)
-	return func() (T, error) {
-		tok, err := move(state)
-		if err != nil {
-			return tok, err
-		}
-		copy(state, state[1:])
-		state[len(state)-1] = tok
-		return tok, nil
+	dist func([]T) ([]T, []uint32, error),
+) *windowWalk[T] {
+	return &windowWalk[T]{
+		state: initState(stateSize, begin, seed),
+		dist:  dist,
 	}
+}
+
+func (w *windowWalk[T]) Choices() ([]Edge[T], error) {
+	tokens, cumDist, err := w.dist(w.state)
+	if err != nil {
+		return nil, err
+	}
+	w.choices = w.choices[:0]
+	for i, tok := range tokens {
+		w.choices = append(w.choices, Edge[T]{Token: tok, CumWeight: cumDist[i]})
+	}
+	return w.choices, nil
+}
+
+func (w *windowWalk[T]) Advance(i int) {
+	copy(w.state, w.state[1:])
+	w.state[len(w.state)-1] = w.choices[i].Token
 }
 
 // Make a chain with a config
@@ -114,8 +133,8 @@ func (c *Chain[T]) precomputeBeginState() {
 
 // Implements Transitioner[T]
 func (c *Chain[T]) Sentinels() Sentinels[T] { return c.sentinels }
-func (c *Chain[T]) Walk(seed []T) (func() (T, error), error) {
-	return walkWindow(c.StateSize, c.sentinels.Begin, seed, c.Move), nil
+func (c *Chain[T]) Start(seed []T) (Walk[T], error) {
+	return newWindowWalk(c.StateSize, c.sentinels.Begin, seed, c.distribution), nil
 }
 
 // Move transitions from a state to the chosen next token

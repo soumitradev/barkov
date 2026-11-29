@@ -52,18 +52,26 @@ func (c *Chain[T]) Compress() *CompressedChain[T] {
 
 // Implements Transitioner[T]
 func (cc *CompressedChain[T]) Sentinels() Sentinels[T] { return cc.sentinels }
-func (cc *CompressedChain[T]) Walk(seed []T) (func() (T, error), error) {
-	return walkWindow(cc.StateSize, cc.sentinels.Begin, seed, cc.Move), nil
+func (cc *CompressedChain[T]) Start(seed []T) (Walk[T], error) {
+	return newWindowWalk(cc.StateSize, cc.sentinels.Begin, seed, cc.distribution), nil
+}
+
+func (cc *CompressedChain[T]) distribution(state []T) ([]T, []uint32, error) {
+	idx, ok := cc.Model[cc.key(state)]
+	if !ok {
+		return nil, nil, fmt.Errorf("barkov: state %v not in model: %w", state, ErrStateNotFound)
+	}
+	choices := cc.Choices[idx.Offset : idx.Offset+idx.Count]
+	cumDist := cc.CumDist[idx.Offset : idx.Offset+idx.Count]
+	return choices, cumDist, nil
 }
 
 // Move transitions from a state to a randomly chosen next token
 func (cc *CompressedChain[T]) Move(state []T) (T, error) {
-	idx, ok := cc.Model[cc.key(state)]
-	if !ok {
+	choices, cumDist, err := cc.distribution(state)
+	if err != nil {
 		var zero T
-		return zero, fmt.Errorf("barkov: state %v not in model: %w", state, ErrStateNotFound)
+		return zero, err
 	}
-	cumDist := cc.CumDist[idx.Offset : idx.Offset+uint32(idx.Count)]
-	choices := cc.Choices[idx.Offset : idx.Offset+uint32(idx.Count)]
 	return choices[chooseToken32(cumDist)], nil
 }

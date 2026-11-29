@@ -1,10 +1,6 @@
 package barkov
 
-import (
-	"fmt"
-	"math/rand/v2"
-	"sort"
-)
+import "fmt"
 
 // stateID is an index into CompiledChain.nodes
 type stateID uint32
@@ -16,17 +12,11 @@ type compiledNode struct {
 	edgeCount  uint32
 }
 
-type compiledEdge[T comparable] struct {
-	cumWeight uint32
-	token     T
-	next      stateID
-}
-
 type CompiledChain[T comparable] struct {
-	nodes []compiledNode
-	edges []compiledEdge[T]
-	// cached lookup array for corresponding state which matched minSupport
-	resolved     []stateID
+	nodes        []compiledNode
+	edges        []Edge[T]
+	nexts        []stateID // parallel to edges: stateID reached by each edge
+	resolved     []stateID // cached lookup array for corresponding state which matched minSupport
 	begin        stateID
 	minStateSize int
 	maxStateSize int
@@ -35,7 +25,6 @@ type CompiledChain[T comparable] struct {
 	key          func(state []T) string
 }
 
-// Compile-time check that Chain implements Transitioner
 var _ Transitioner[string] = (*CompiledChain[string])(nil)
 
 // Compile builds a CompiledChain from corpus
@@ -49,10 +38,11 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 
 	table := countTransitions(corpus, cfg)
 	resolved := resolveBackoff(table, cfg.MinSupport)
-	nodes, edges := flattenEdges(table.counts)
+	nodes, edges, nexts := flattenEdges(table.counts)
 	return &CompiledChain[T]{
 		nodes:        nodes,
 		edges:        edges,
+		nexts:        nexts,
 		resolved:     resolved,
 		begin:        resolved[0],
 		minStateSize: cfg.MinStateSize,
@@ -63,28 +53,28 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 	}
 }
 
-// Implements Transitioner[T]
 func (c *CompiledChain[T]) Sentinels() Sentinels[T] { return c.sentinels }
-func (c *CompiledChain[T]) Walk(seed []T) (func() (T, error), error) {
-	state, err := c.enter(seed)
+
+func (c *CompiledChain[T]) Start(seed []T) (Walk[T], error) {
+	id, err := c.enter(seed)
 	if err != nil {
 		return nil, err
 	}
-	return func() (T, error) {
-		token, next, err := c.step(state)
-		state = next
-		return token, err
-	}, nil
+	return &compiledWalk[T]{chain: c, state: id}, nil
 }
 
 func (c *CompiledChain[T]) Move(state []T) (T, error) {
-	id, err := c.enter(state)
+	w, err := c.Start(state)
 	if err != nil {
 		var zero T
 		return zero, err
 	}
-	token, _, err := c.step(id)
-	return token, err
+	choices, err := w.Choices()
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return choices[pickChoice(choices)].Token, nil
 }
 
 func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
@@ -117,34 +107,23 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 	return deadState, fmt.Errorf("barkov: state %v not in model: %w", seed, ErrStateNotFound)
 }
 
-func (c *CompiledChain[T]) step(from stateID) (T, stateID, error) {
-	if from == deadState {
-		var zero T
-		return zero, deadState, ErrInsufficientSupport
-	}
-	node := c.nodes[from]
-	if node.edgeCount == 0 {
-		var zero T
-		return zero, 0, ErrStateNotFound
-	}
-	if node.edgeCount == 1 {
-		edge := c.edges[node.edgeOffset]
-		return edge.token, edge.next, nil
-	}
-	edges := c.edges[node.edgeOffset : node.edgeOffset+node.edgeCount]
-	edge := edges[pickCompiledEdge(edges)]
-	return edge.token, edge.next, nil
+type compiledWalk[T comparable] struct {
+	chain *CompiledChain[T]
+	state stateID
 }
 
-func pickCompiledEdge[T comparable](edges []compiledEdge[T]) int {
-	roll := rand.Uint32N(edges[len(edges)-1].cumWeight)
-	// if the slice is <= 16 then this is faster
-	if len(edges) <= 16 {
-		for i := range edges {
-			if edges[i].cumWeight > roll {
-				return i
-			}
-		}
+func (w *compiledWalk[T]) Choices() ([]Edge[T], error) {
+	if w.state == deadState {
+		return nil, ErrInsufficientSupport
 	}
-	return sort.Search(len(edges), func(i int) bool { return edges[i].cumWeight > roll })
+	node := w.chain.nodes[w.state]
+	if node.edgeCount == 0 {
+		return nil, ErrStateNotFound
+	}
+	return w.chain.edges[node.edgeOffset : node.edgeOffset+node.edgeCount], nil
+}
+
+func (w *compiledWalk[T]) Advance(i int) {
+	node := w.chain.nodes[w.state]
+	w.state = w.chain.nexts[node.edgeOffset+uint32(i)]
 }
