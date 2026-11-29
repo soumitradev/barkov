@@ -18,14 +18,23 @@ type edgeCount struct {
 	next  stateID
 }
 
+// stateFollowers keeps a single follower inline to avoid allocating a map and
+// slice for the ~90% of high-order states that only ever have one follower
+type stateFollowers[T comparable] struct {
+	hasFirst bool
+	firstTok T
+	first    edgeCount
+	more     map[T]edgeCount // nil while the state has <= 1 distinct follower
+	order    []T             // populated once more != nil
+}
+
 type transitionTable[T comparable] struct {
-	ids           map[uint64]stateID
-	counts        []map[T]edgeCount
-	followerOrder [][]T // reproducible order in which we saw followers, so that builds are deterministic
-	support       []uint32
-	backoff       []stateID
-	stateOrder    []uint16
-	key           func([]T) string
+	ids        map[uint64]stateID
+	followers  []stateFollowers[T]
+	support    []uint32
+	backoff    []stateID
+	stateOrder []uint16
+	key        func([]T) string
 }
 
 func hashStateKey(s string) uint64 {
@@ -46,10 +55,9 @@ func (t *transitionTable[T]) intern(window []T) stateID {
 	if id, ok := t.ids[key]; ok {
 		return id
 	}
-	id := stateID(len(t.counts))
+	id := stateID(len(t.followers))
 	t.ids[key] = id
-	t.counts = append(t.counts, make(map[T]edgeCount))
-	t.followerOrder = append(t.followerOrder, nil)
+	t.followers = append(t.followers, stateFollowers[T]{})
 	t.support = append(t.support, 0)
 	t.backoff = append(t.backoff, deadState)
 	t.stateOrder = append(t.stateOrder, uint16(len(window)))
@@ -57,14 +65,34 @@ func (t *transitionTable[T]) intern(window []T) stateID {
 }
 
 func (t *transitionTable[T]) record(from stateID, follow T, next stateID, weight uint32) {
-	entry, exists := t.counts[from][follow]
+	t.support[from]++
+	f := &t.followers[from]
+	if f.more == nil {
+		if !f.hasFirst {
+			f.hasFirst = true
+			f.firstTok = follow
+			f.first = edgeCount{count: weight, next: next}
+			return
+		}
+		if f.firstTok == follow {
+			f.first.count = addUint32Sat(f.first.count, weight)
+			f.first.next = next
+			return
+		}
+		// Promote to map + order slice on the 2nd distinct follower
+		f.more = make(map[T]edgeCount, 2)
+		f.more[f.firstTok] = f.first
+		f.order = []T{f.firstTok, follow}
+		f.more[follow] = edgeCount{count: weight, next: next}
+		return
+	}
+	entry, exists := f.more[follow]
 	if !exists {
-		t.followerOrder[from] = append(t.followerOrder[from], follow)
+		f.order = append(f.order, follow)
 	}
 	entry.count = addUint32Sat(entry.count, weight)
-	t.support[from]++
 	entry.next = next
-	t.counts[from][follow] = entry
+	f.more[follow] = entry
 }
 
 func countTransitions[T comparable](corpus [][]T, cfg CompileConfig[T]) *transitionTable[T] {
@@ -114,7 +142,7 @@ func countTransitions[T comparable](corpus [][]T, cfg CompileConfig[T]) *transit
 }
 
 func resolveBackoff[T comparable](table *transitionTable[T], minSupport uint32) []stateID {
-	resolved := make([]stateID, len(table.counts))
+	resolved := make([]stateID, len(table.followers))
 	for id := range resolved {
 		state := stateID(id)
 		for state != deadState && table.support[state] < minSupport {
@@ -122,11 +150,18 @@ func resolveBackoff[T comparable](table *transitionTable[T], minSupport uint32) 
 		}
 		resolved[id] = state
 	}
-	for _, followers := range table.counts {
-		for token, entry := range followers {
+	for id := range table.followers {
+		f := &table.followers[id]
+		if f.more == nil {
+			if f.hasFirst && f.first.next != deadState {
+				f.first.next = resolved[f.first.next]
+			}
+			continue
+		}
+		for token, entry := range f.more {
 			if entry.next != deadState {
 				entry.next = resolved[entry.next]
-				followers[token] = entry
+				f.more[token] = entry
 			}
 		}
 	}
@@ -136,25 +171,36 @@ func resolveBackoff[T comparable](table *transitionTable[T], minSupport uint32) 
 // pruneDeadEnds runs a reverse BFS from End and removes any transition that cannot reach End
 // Returns distToEnd[id] (minimum steps to reach End, 0 = unreachable)
 func pruneDeadEnds[T comparable](table *transitionTable[T], resolved []stateID, end T) []uint8 {
-	numStates := len(table.counts)
+	numStates := len(table.followers)
 	distToEnd := make([]uint8, numStates)
 	revEdges := make([][]stateID, numStates)
 	queue := make([]stateID, 0, numStates)
 
-	for id, followers := range table.counts {
+	addEdge := func(state stateID, token T, next stateID) {
+		if token == end {
+			if distToEnd[state] == 0 {
+				distToEnd[state] = 1
+				queue = append(queue, state)
+			}
+		} else if next != deadState {
+			revEdges[next] = append(revEdges[next], state)
+		}
+	}
+
+	for id := range table.followers {
 		state := stateID(id)
 		if resolved[state] != state {
 			continue
 		}
-		for token, entry := range followers {
-			if token == end {
-				if distToEnd[state] == 0 {
-					distToEnd[state] = 1
-					queue = append(queue, state)
-				}
-			} else if entry.next != deadState {
-				revEdges[entry.next] = append(revEdges[entry.next], state)
+		f := &table.followers[id]
+		if f.more == nil {
+			if f.hasFirst {
+				addEdge(state, f.firstTok, f.first.next)
 			}
+			continue
+		}
+		for token, entry := range f.more {
+			addEdge(state, token, entry.next)
 		}
 	}
 
@@ -172,19 +218,29 @@ func pruneDeadEnds[T comparable](table *transitionTable[T], resolved []stateID, 
 		}
 	}
 
-	// Drop edges that cannot reach End and keep followerOrder in sync
-	for id, followers := range table.counts {
-		kept := table.followerOrder[id][:0]
-		for _, token := range table.followerOrder[id] {
-			entry := followers[token]
+	// Drop edges that cannot reach End and keep follower order in sync
+	for id := range table.followers {
+		f := &table.followers[id]
+		if f.more == nil {
+			if f.hasFirst {
+				reachable := f.firstTok == end || (f.first.next != deadState && distToEnd[f.first.next] > 0)
+				if !reachable {
+					f.hasFirst = false
+				}
+			}
+			continue
+		}
+		kept := f.order[:0]
+		for _, token := range f.order {
+			entry := f.more[token]
 			reachable := token == end || (entry.next != deadState && distToEnd[entry.next] > 0)
 			if reachable {
 				kept = append(kept, token)
 			} else {
-				delete(followers, token)
+				delete(f.more, token)
 			}
 		}
-		table.followerOrder[id] = kept
+		f.order = kept
 	}
 
 	for id, target := range resolved {
@@ -195,21 +251,32 @@ func pruneDeadEnds[T comparable](table *transitionTable[T], resolved []stateID, 
 	return distToEnd
 }
 
-func flattenEdges[T comparable](counts []map[T]edgeCount, followerOrder [][]T) ([]compiledNode, []Edge[T], []stateID) {
-	nodes := make([]compiledNode, len(counts))
+func flattenEdges[T comparable](followers []stateFollowers[T]) ([]compiledNode, []Edge[T], []stateID) {
+	nodes := make([]compiledNode, len(followers))
 	var edges []Edge[T]
 	var nexts []stateID
-	for id, followers := range counts {
+	for id := range followers {
+		f := &followers[id]
 		edgeOffset := uint32(len(edges))
-		var total uint32
-		for _, token := range followerOrder[id] {
-			entry := followers[token]
-			total = addUint32Sat(total, entry.count)
-			edges = append(edges, Edge[T]{
-				Token:     token,
-				CumWeight: total,
-			})
-			nexts = append(nexts, entry.next)
+		if f.more == nil {
+			if f.hasFirst {
+				edges = append(edges, Edge[T]{
+					Token:     f.firstTok,
+					CumWeight: f.first.count,
+				})
+				nexts = append(nexts, f.first.next)
+			}
+		} else {
+			var total uint32
+			for _, token := range f.order {
+				entry := f.more[token]
+				total = addUint32Sat(total, entry.count)
+				edges = append(edges, Edge[T]{
+					Token:     token,
+					CumWeight: total,
+				})
+				nexts = append(nexts, entry.next)
+			}
 		}
 		nodes[id] = compiledNode{
 			EdgeOffset: edgeOffset,

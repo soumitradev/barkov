@@ -41,8 +41,10 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 
 	table := countTransitions(corpus, cfg)
 	resolved := resolveBackoff(table, cfg.MinSupport)
-	pruneDeadEnds(table, resolved, cfg.Sentinels.End)
-	nodes, edges, nexts := flattenEdges(table.counts, table.followerOrder)
+	if cfg.MinSupport > 1 {
+		pruneDeadEnds(table, resolved, cfg.Sentinels.End)
+	}
+	nodes, edges, nexts := flattenEdges(table.followers)
 	fallbacks := resolveFallbacks(table, resolved, nodes)
 	return &CompiledChain[T]{
 		nodes:        nodes,
