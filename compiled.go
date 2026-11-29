@@ -69,7 +69,7 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 		if c.begin != deadState {
 			return c.begin, nil
 		}
-		if c.nodes[0].EdgeCount > 0 {
+		if len(c.nodes) > 1 || c.nodes[0].EdgeCount > 0 {
 			return deadState, ErrInsufficientSupport
 		}
 		return deadState, ErrStateNotFound

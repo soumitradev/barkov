@@ -145,6 +145,9 @@ func TestCompileDistinguishesInsufficientSupportFromNotFound(t *testing.T) {
 	}
 	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 3))
 
+	if _, err := c.Start(nil); !errors.Is(err, barkov.ErrInsufficientSupport) {
+		t.Errorf("unseeded low-support model: got %v, want ErrInsufficientSupport", err)
+	}
 	if _, err := c.Start([]string{"one", "two"}); !errors.Is(err, barkov.ErrInsufficientSupport) {
 		t.Errorf("seen low-support state: got %v, want ErrInsufficientSupport", err)
 	}
