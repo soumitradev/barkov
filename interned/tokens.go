@@ -64,15 +64,36 @@ func Build(stateSize int, corpus [][]TokenID) *barkov.CompiledChain[TokenID] {
 	return barkov.Compile(corpus, barkov.CompileConfig[TokenID]{
 		MaxStateSize: stateSize,
 		Sentinels:    barkov.Sentinels[TokenID]{Begin: BEGIN_TOKEN, End: END_TOKEN},
-		Key:          PackedKey,
+		Hash:         HashKey,
 	})
 }
 
-// PackedKey packs token IDs into a string key for Chain or CompiledChain
+// PackedKey packs token IDs into a string key for Chain or LoadCompiled
 func PackedKey(state []TokenID) string {
 	buf := make([]byte, 0, 4*len(state))
 	for _, id := range state {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(id))
 	}
 	return string(buf)
+}
+
+// HashKey hashes token IDs directly with zero allocations, matching FNV-1a(PackedKey)
+func HashKey(state []TokenID) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64)
+	for _, id := range state {
+		v := uint32(id)
+		h ^= uint64(byte(v))
+		h *= prime64
+		h ^= uint64(byte(v >> 8))
+		h *= prime64
+		h ^= uint64(byte(v >> 16))
+		h *= prime64
+		h ^= uint64(byte(v >> 24))
+		h *= prime64
+	}
+	return h
 }

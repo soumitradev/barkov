@@ -24,7 +24,7 @@ type CompiledChain[T comparable] struct {
 	maxStateSize int
 	sentinels    Sentinels[T]
 	stateIDs     map[uint64]stateID
-	key          func(state []T) string
+	hash         func(state []T) uint64
 }
 
 var _ Transitioner[string] = (*CompiledChain[string])(nil)
@@ -58,7 +58,7 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 		maxStateSize: cfg.MaxStateSize,
 		sentinels:    cfg.Sentinels,
 		stateIDs:     table.ids,
-		key:          cfg.Key,
+		hash:         table.hash,
 	}
 }
 
@@ -79,7 +79,7 @@ func (c *CompiledChain[T]) ChoicesAt(state []T) ([]Edge[T], error) {
 	if len(state) < c.minStateSize || len(state) > c.maxStateSize {
 		return nil, ErrStateNotFound
 	}
-	id, ok := c.stateIDs[hashStateKey(c.key(state))]
+	id, ok := c.stateIDs[c.hash(state)]
 	if !ok {
 		return nil, ErrStateNotFound
 	}
@@ -108,7 +108,7 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 	sawLowSupport := false
 	for order := c.maxStateSize; order >= c.minStateSize; order-- {
 		suffix := padded[len(padded)-order:]
-		id, ok := c.stateIDs[hashStateKey(c.key(suffix))]
+		id, ok := c.stateIDs[c.hash(suffix)]
 		if !ok {
 			continue
 		}

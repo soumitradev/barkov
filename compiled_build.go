@@ -6,6 +6,8 @@ import "slices"
 type CompileConfig[T comparable] struct {
 	Sentinels    Sentinels[T]
 	Key          func(state []T) string
+	// Hash hashes a state directly without allocating a string; if nil, Key is hashed
+	Hash         func(state []T) uint64
 	MinStateSize int
 	MaxStateSize int
 	MinSupport   uint32
@@ -34,7 +36,14 @@ type transitionTable[T comparable] struct {
 	support    []uint32
 	backoff    []stateID
 	stateOrder []uint16
-	key        func([]T) string
+	hash       func([]T) uint64
+}
+
+func stateHasher[T comparable](cfg CompileConfig[T]) func([]T) uint64 {
+	if cfg.Hash != nil {
+		return cfg.Hash
+	}
+	return func(state []T) uint64 { return hashStateKey(cfg.Key(state)) }
 }
 
 func hashStateKey(s string) uint64 {
@@ -51,7 +60,7 @@ func hashStateKey(s string) uint64 {
 }
 
 func (t *transitionTable[T]) intern(window []T) stateID {
-	key := hashStateKey(t.key(window))
+	key := t.hash(window)
 	if id, ok := t.ids[key]; ok {
 		return id
 	}
@@ -96,9 +105,17 @@ func (t *transitionTable[T]) record(from stateID, follow T, next stateID, weight
 }
 
 func countTransitions[T comparable](corpus [][]T, cfg CompileConfig[T]) *transitionTable[T] {
+	totalTokens := 0
+	for _, run := range corpus {
+		totalTokens += len(run)
+	}
 	table := &transitionTable[T]{
-		ids: make(map[uint64]stateID),
-		key: cfg.Key,
+		ids:        make(map[uint64]stateID, totalTokens),
+		followers:  make([]stateFollowers[T], 0, totalTokens),
+		support:    make([]uint32, 0, totalTokens),
+		backoff:    make([]stateID, 0, totalTokens),
+		stateOrder: make([]uint16, 0, totalTokens),
+		hash:       stateHasher(cfg),
 	}
 	beginSeq := slices.Repeat([]T{cfg.Sentinels.Begin}, cfg.MaxStateSize)
 	table.intern(beginSeq) // stateID 0

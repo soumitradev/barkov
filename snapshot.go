@@ -133,7 +133,7 @@ func LoadCompiled[T comparable](r io.Reader, key func([]T) string) (*CompiledCha
 		maxStateSize: snap.MaxStateSize,
 		sentinels:    snap.Sentinels,
 		stateIDs:     snap.StateIDs,
-		key:          key,
+		hash:         func(state []T) uint64 { return hashStateKey(key(state)) },
 	}, nil
 }
 
