@@ -23,6 +23,8 @@ type ChainConfig[T comparable] struct {
 	// Key turns a state into a map key. It must give distinct keys to
 	// distinct states of length StateSize
 	Key func(state []T) string
+	// Weight returns the weight for corpus[i]; nil defaults to 1
+	Weight func(i int) uint32
 }
 
 // Chain is the generic markov chain type
@@ -31,6 +33,7 @@ type Chain[T comparable] struct {
 	StateSize int
 	sentinels Sentinels[T]
 	key       func(state []T) string
+	weight    func(i int) uint32
 
 	beginChoices []T
 	beginCumDist []uint32
@@ -81,6 +84,7 @@ func NewChain[T comparable](cfg ChainConfig[T]) *Chain[T] {
 		StateSize: cfg.StateSize,
 		sentinels: cfg.Sentinels,
 		key:       cfg.Key,
+		weight:    cfg.Weight,
 	}
 }
 
@@ -99,7 +103,15 @@ func (c *Chain[T]) Build(corpus [][]T) *Chain[T] {
 	}
 	items := make([]T, 0, c.StateSize+maxLen+1)
 
-	for _, run := range corpus {
+	for runIdx, run := range corpus {
+		w := uint32(1)
+		if c.weight != nil {
+			w = c.weight(runIdx)
+			if w == 0 {
+				continue
+			}
+		}
+
 		items = items[:0]
 		items = append(items, beginSeq...)
 		items = append(items, run...)
@@ -112,7 +124,7 @@ func (c *Chain[T]) Build(corpus [][]T) *Chain[T] {
 			if _, ok := c.Model[state]; !ok {
 				c.Model[state] = make(map[T]uint32)
 			}
-			c.Model[state][follow]++
+			c.Model[state][follow] += w
 		}
 	}
 

@@ -9,6 +9,8 @@ type CompileConfig[T comparable] struct {
 	MinStateSize int
 	MaxStateSize int
 	MinSupport   uint32
+	// Weight returns the weight for corpus[i]; nil defaults to 1
+	Weight func(i int) uint32
 }
 
 type edgeCount struct {
@@ -37,9 +39,9 @@ func (t *transitionTable[T]) intern(window []T) stateID {
 	return id
 }
 
-func (t *transitionTable[T]) record(from stateID, follow T, next stateID) {
+func (t *transitionTable[T]) record(from stateID, follow T, next stateID, weight uint32) {
 	entry := t.counts[from][follow]
-	entry.count++
+	entry.count += weight
 	t.support[from]++
 	entry.next = next
 	t.counts[from][follow] = entry
@@ -53,7 +55,15 @@ func countTransitions[T comparable](corpus [][]T, cfg CompileConfig[T]) *transit
 	beginSeq := slices.Repeat([]T{cfg.Sentinels.Begin}, cfg.MaxStateSize)
 	table.intern(beginSeq) // stateID 0
 
-	for _, run := range corpus {
+	for runIdx, run := range corpus {
+		weight := uint32(1)
+		if cfg.Weight != nil {
+			weight = cfg.Weight(runIdx)
+			if weight == 0 {
+				continue
+			}
+		}
+
 		for order := cfg.MinStateSize; order <= cfg.MaxStateSize; order++ {
 			// Construct the padded run
 			paddedRun := make([]T, 0, order+len(run)+1)
@@ -76,7 +86,7 @@ func countTransitions[T comparable](corpus [][]T, cfg CompileConfig[T]) *transit
 						next = table.intern(paddedRun[i+1 : i+1+order])
 					}
 				}
-				table.record(from, follow, next)
+				table.record(from, follow, next, weight)
 			}
 		}
 	}

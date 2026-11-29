@@ -130,3 +130,48 @@ func TestCompileDistinguishesInsufficientSupportFromNotFound(t *testing.T) {
 		t.Errorf("unseen state: got %v, want ErrStateNotFound", err)
 	}
 }
+
+func TestWeightedTrainingAppliesWeightsWithoutInflatingSupport(t *testing.T) {
+	corpus := [][]string{
+		{"alpha", "beta", "boosted"},
+		{"gamma", "beta", "normal"},
+		{"delta", "beta", "ignored"},
+	}
+	weights := []uint32{10, 1, 0}
+
+	cfg := stringCompileCfg(1, 2, 2)
+	cfg.Weight = func(i int) uint32 { return weights[i] }
+	c := barkov.Compile(corpus, cfg)
+
+	// "alpha beta" appeared once with weight 10, so support is still 1 (< MinSupport=2)
+	// and it must back off to "beta" (support 2: "boosted" weight 10, "normal" weight 1).
+	walk, err := c.Start([]string{"alpha", "beta"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	choices, err := walk.Choices()
+	if err != nil {
+		t.Fatalf("Choices: %v", err)
+	}
+
+	got := make(map[string]uint32, len(choices))
+	var prev uint32
+	for _, edge := range choices {
+		got[edge.Token] = edge.CumWeight - prev
+		prev = edge.CumWeight
+	}
+	if got["boosted"] != 10 || got["normal"] != 1 || len(got) != 2 {
+		t.Errorf("weighted choices = %v, want boosted=10 normal=1 (ignored omitted)", got)
+	}
+
+	// Same Weight callback on plain Chain.Build.
+	ch := barkov.NewChain(barkov.ChainConfig[string]{
+		StateSize: 1,
+		Sentinels: barkov.Sentinels[string]{Begin: barkov.BEGIN, End: barkov.END},
+		Key:       func(s []string) string { return strings.Join(s, barkov.SEP) },
+		Weight:    func(i int) uint32 { return weights[i] },
+	}).Build(corpus)
+	if ch.Model["beta"]["boosted"] != 10 || ch.Model["beta"]["normal"] != 1 || ch.Model["beta"]["ignored"] != 0 {
+		t.Errorf("Chain weighted Model[beta] = %v, want boosted=10 normal=1", ch.Model["beta"])
+	}
+}
