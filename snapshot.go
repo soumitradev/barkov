@@ -25,6 +25,8 @@ type compiledSnapshot[T comparable] struct {
 	Edges        []Edge[T]
 	Nexts        []stateID
 	Resolved     []stateID
+	Fallbacks    []stateID
+	StateOrder   []uint16
 	Begin        stateID
 	MinStateSize int
 	MaxStateSize int
@@ -89,6 +91,8 @@ func (c *CompiledChain[T]) Save(w io.Writer) error {
 		Edges:        c.edges,
 		Nexts:        c.nexts,
 		Resolved:     c.resolved,
+		Fallbacks:    c.fallbacks,
+		StateOrder:   c.stateOrder,
 		Begin:        c.begin,
 		MinStateSize: c.minStateSize,
 		MaxStateSize: c.maxStateSize,
@@ -122,6 +126,8 @@ func LoadCompiled[T comparable](r io.Reader, key func([]T) string) (*CompiledCha
 		edges:        snap.Edges,
 		nexts:        snap.Nexts,
 		resolved:     snap.Resolved,
+		fallbacks:    snap.Fallbacks,
+		stateOrder:   snap.StateOrder,
 		begin:        snap.Begin,
 		minStateSize: snap.MinStateSize,
 		maxStateSize: snap.MaxStateSize,
@@ -137,6 +143,9 @@ func validateCompiledSnapshot[T comparable](snap *compiledSnapshot[T]) error {
 	}
 	if len(snap.Nodes) != len(snap.Resolved) {
 		return fmt.Errorf("barkov: corrupt compiled chain snapshot: nodes (%d) != resolved (%d)", len(snap.Nodes), len(snap.Resolved))
+	}
+	if len(snap.Fallbacks) != len(snap.Nodes) || len(snap.StateOrder) != len(snap.Nodes) {
+		return fmt.Errorf("barkov: corrupt compiled chain snapshot: backoff metadata length mismatch")
 	}
 	if snap.Begin != deadState && int(snap.Begin) >= len(snap.Nodes) {
 		return fmt.Errorf("barkov: corrupt compiled chain snapshot: begin state %d out of range", snap.Begin)

@@ -24,6 +24,7 @@ type transitionTable[T comparable] struct {
 	followerOrder [][]T // reproducible order in which we saw followers, so that builds are deterministic
 	support       []uint32
 	backoff       []stateID
+	stateOrder    []uint16
 	key           func([]T) string
 }
 
@@ -38,6 +39,7 @@ func (t *transitionTable[T]) intern(window []T) stateID {
 	t.followerOrder = append(t.followerOrder, nil)
 	t.support = append(t.support, 0)
 	t.backoff = append(t.backoff, deadState)
+	t.stateOrder = append(t.stateOrder, uint16(len(window)))
 	return id
 }
 
@@ -202,4 +204,22 @@ func flattenEdges[T comparable](counts []map[T]edgeCount, followerOrder [][]T) (
 		}
 	}
 	return nodes, edges, nexts
+}
+
+func resolveFallbacks[T comparable](table *transitionTable[T], resolved []stateID, nodes []compiledNode) []stateID {
+	fallbacks := make([]stateID, len(nodes))
+	for id := range fallbacks {
+		parent := table.backoff[id]
+		found := deadState
+		for parent != deadState {
+			cand := resolved[parent]
+			if cand != deadState && cand != stateID(id) && nodes[cand].EdgeCount > 0 {
+				found = cand
+				break
+			}
+			parent = table.backoff[parent]
+		}
+		fallbacks[id] = found
+	}
+	return fallbacks
 }

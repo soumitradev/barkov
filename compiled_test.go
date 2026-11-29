@@ -183,6 +183,47 @@ func TestCompiledChoicesAtExactOrder(t *testing.T) {
 	}
 }
 
+func TestCompiledBackoffWalkOrderAndBackoff(t *testing.T) {
+	corpus := [][]string{
+		{"the", "quick", "brown", "fox"},
+		{"a", "quick", "red", "dog"},
+		{"some", "brown", "cat"},
+	}
+	c := barkov.Compile(corpus, stringCompileCfg(1, 3, 1))
+
+	walk, err := c.Start([]string{"the", "quick", "brown"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	bw, ok := walk.(barkov.BackoffWalk[string])
+	if !ok {
+		t.Fatalf("CompiledChain walk does not implement BackoffWalk")
+	}
+	if bw.Order() != 3 {
+		t.Fatalf("initial Order() = %d, want 3", bw.Order())
+	}
+	choices3, _ := bw.Choices()
+	if len(choices3) != 1 || choices3[0].Token != "fox" {
+		t.Fatalf("order-3 choices = %v, want [fox]", choices3)
+	}
+
+	// Step down to order 2 ("quick brown") then order 1 ("brown")
+	if !bw.Backoff() || bw.Order() != 2 {
+		t.Fatalf("first Backoff() -> order %d, want 2", bw.Order())
+	}
+	if !bw.Backoff() || bw.Order() != 1 {
+		t.Fatalf("second Backoff() -> order %d, want 1", bw.Order())
+	}
+	choices1, _ := bw.Choices()
+	if len(choices1) != 2 {
+		t.Fatalf("order-1 choices for 'brown' = %v, want 2 (fox, cat)", choices1)
+	}
+	// No shorter order below MinStateSize=1
+	if bw.Backoff() {
+		t.Fatal("Backoff() returned true below MinStateSize")
+	}
+}
+
 func TestWeightedTrainingAppliesWeightsWithoutInflatingSupport(t *testing.T) {
 	corpus := [][]string{
 		{"alpha", "beta", "boosted"},

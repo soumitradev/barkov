@@ -17,6 +17,8 @@ type CompiledChain[T comparable] struct {
 	edges        []Edge[T]
 	nexts        []stateID // parallel to edges: stateID reached by each edge
 	resolved     []stateID // cached lookup array for corresponding state which matched minSupport
+	fallbacks    []stateID // nearest shorter supported ancestor for O(1) Backoff()
+	stateOrder   []uint16  // Markov order of each stateID
 	begin        stateID
 	minStateSize int
 	maxStateSize int
@@ -26,6 +28,7 @@ type CompiledChain[T comparable] struct {
 }
 
 var _ Transitioner[string] = (*CompiledChain[string])(nil)
+var _ BackoffWalk[string] = (*compiledWalk[string])(nil)
 
 // Compile builds a CompiledChain from corpus
 func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T] {
@@ -40,11 +43,14 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 	resolved := resolveBackoff(table, cfg.MinSupport)
 	pruneDeadEnds(table, resolved, cfg.Sentinels.End)
 	nodes, edges, nexts := flattenEdges(table.counts, table.followerOrder)
+	fallbacks := resolveFallbacks(table, resolved, nodes)
 	return &CompiledChain[T]{
 		nodes:        nodes,
 		edges:        edges,
 		nexts:        nexts,
 		resolved:     resolved,
+		fallbacks:    fallbacks,
+		stateOrder:   table.stateOrder,
 		begin:        resolved[0],
 		minStateSize: cfg.MinStateSize,
 		maxStateSize: cfg.MaxStateSize,
@@ -136,4 +142,23 @@ func (w *compiledWalk[T]) Choices() ([]Edge[T], error) {
 func (w *compiledWalk[T]) Advance(i int) {
 	node := w.chain.nodes[w.state]
 	w.state = w.chain.nexts[node.EdgeOffset+uint32(i)]
+}
+
+func (w *compiledWalk[T]) Order() int {
+	if w.state == deadState || int(w.state) >= len(w.chain.stateOrder) {
+		return 0
+	}
+	return int(w.chain.stateOrder[w.state])
+}
+
+func (w *compiledWalk[T]) Backoff() bool {
+	if w.state == deadState || int(w.state) >= len(w.chain.fallbacks) {
+		return false
+	}
+	next := w.chain.fallbacks[w.state]
+	if next == deadState {
+		return false
+	}
+	w.state = next
+	return true
 }

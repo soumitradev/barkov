@@ -17,6 +17,15 @@ type Walk[T comparable] interface {
 	Advance(i int)
 }
 
+// BackoffWalk is an optional Walk extension for variable-order models.
+// Order reports the active Markov order of the current state, and Backoff
+// steps down to the next shorter supported order in O(1).
+type BackoffWalk[T comparable] interface {
+	Walk[T]
+	Order() int
+	Backoff() bool
+}
+
 type Transitioner[T comparable] interface {
 	Sentinels() Sentinels[T]
 	Start(seed []T) (Walk[T], error)
