@@ -31,7 +31,7 @@ type compiledSnapshot[T comparable] struct {
 	MinStateSize int
 	MaxStateSize int
 	Sentinels    Sentinels[T]
-	StateIDs     map[string]stateID
+	StateIDs     map[uint64]stateID
 }
 
 // Save writes the chain to w in a gob-encoded snapshot format

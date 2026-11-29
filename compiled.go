@@ -23,7 +23,7 @@ type CompiledChain[T comparable] struct {
 	minStateSize int
 	maxStateSize int
 	sentinels    Sentinels[T]
-	stateIDs     map[string]stateID
+	stateIDs     map[uint64]stateID
 	key          func(state []T) string
 }
 
@@ -77,7 +77,7 @@ func (c *CompiledChain[T]) ChoicesAt(state []T) ([]Edge[T], error) {
 	if len(state) < c.minStateSize || len(state) > c.maxStateSize {
 		return nil, ErrStateNotFound
 	}
-	id, ok := c.stateIDs[c.key(state)]
+	id, ok := c.stateIDs[hashStateKey(c.key(state))]
 	if !ok {
 		return nil, ErrStateNotFound
 	}
@@ -106,7 +106,7 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 	sawLowSupport := false
 	for order := c.maxStateSize; order >= c.minStateSize; order-- {
 		suffix := padded[len(padded)-order:]
-		id, ok := c.stateIDs[c.key(suffix)]
+		id, ok := c.stateIDs[hashStateKey(c.key(suffix))]
 		if !ok {
 			continue
 		}

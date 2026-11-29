@@ -19,7 +19,7 @@ type edgeCount struct {
 }
 
 type transitionTable[T comparable] struct {
-	ids           map[string]stateID
+	ids           map[uint64]stateID
 	counts        []map[T]edgeCount
 	followerOrder [][]T // reproducible order in which we saw followers, so that builds are deterministic
 	support       []uint32
@@ -28,8 +28,21 @@ type transitionTable[T comparable] struct {
 	key           func([]T) string
 }
 
+func hashStateKey(s string) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64)
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime64
+	}
+	return h
+}
+
 func (t *transitionTable[T]) intern(window []T) stateID {
-	key := t.key(window)
+	key := hashStateKey(t.key(window))
 	if id, ok := t.ids[key]; ok {
 		return id
 	}
@@ -56,7 +69,7 @@ func (t *transitionTable[T]) record(from stateID, follow T, next stateID, weight
 
 func countTransitions[T comparable](corpus [][]T, cfg CompileConfig[T]) *transitionTable[T] {
 	table := &transitionTable[T]{
-		ids: make(map[string]stateID),
+		ids: make(map[uint64]stateID),
 		key: cfg.Key,
 	}
 	beginSeq := slices.Repeat([]T{cfg.Sentinels.Begin}, cfg.MaxStateSize)
