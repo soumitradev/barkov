@@ -3,38 +3,30 @@ package barkov
 import (
 	"fmt"
 	"math/rand/v2"
-	"slices"
+	"sort"
 )
 
-// stateID is just an ID for the states in a CompiledChain
+// stateID is an index into CompiledChain.nodes
 type stateID uint32
 
 const deadState = ^stateID(0)
 
 type compiledNode struct {
-	offset uint32
-	count  uint32
+	edgeOffset uint32
+	edgeCount  uint32
 }
 
 type compiledEdge[T comparable] struct {
-	cum  uint32
-	tok  T
-	next stateID
-}
-
-// CompileConfig configures Compile
-type CompileConfig[T comparable] struct {
-	Sentinels    Sentinels[T]
-	Key          func(state []T) string
-	MinStateSize int
-	MaxStateSize int
-	MinSupport   uint32
+	cumWeight uint32
+	token     T
+	next      stateID
 }
 
 type CompiledChain[T comparable] struct {
-	nodes        []compiledNode
-	edges        []compiledEdge[T]
-	eff          []stateID
+	nodes []compiledNode
+	edges []compiledEdge[T]
+	// cached lookup array for corresponding state which matched minSupport
+	resolved     []stateID
 	begin        stateID
 	minStateSize int
 	maxStateSize int
@@ -43,141 +35,26 @@ type CompiledChain[T comparable] struct {
 	key          func(state []T) string
 }
 
-var (
-	_ Transitioner[string] = (*CompiledChain[string])(nil)
-)
+// Compile-time check that Chain implements Transitioner
+var _ Transitioner[string] = (*CompiledChain[string])(nil)
 
-type edgeCount struct {
-	count uint32
-	next  stateID
-}
-
-type transitionTable[T comparable] struct {
-	ids     map[string]stateID
-	counts  []map[T]edgeCount
-	support []uint32
-	backoff []stateID
-	key     func([]T) string
-}
-
-func (t *transitionTable[T]) intern(window []T) stateID {
-	k := t.key(window)
-	if id, ok := t.ids[k]; ok {
-		return id
-	}
-	id := stateID(len(t.counts))
-	t.ids[k] = id
-	t.counts = append(t.counts, make(map[T]edgeCount))
-	t.support = append(t.support, 0)
-	t.backoff = append(t.backoff, deadState)
-	return id
-}
-
-func (t *transitionTable[T]) record(from stateID, follow T, next stateID) {
-	e := t.counts[from][follow]
-	e.count++
-	t.support[from]++
-	e.next = next
-	t.counts[from][follow] = e
-}
-
-func resolveBackoff[T comparable](table *transitionTable[T], minSupport uint32) []stateID {
-	eff := make([]stateID, len(table.counts))
-	for id := range eff {
-		s := stateID(id)
-		for s != deadState && table.support[s] < minSupport {
-			s = table.backoff[s]
-		}
-		eff[id] = s
-	}
-	for _, followers := range table.counts {
-		for tok, e := range followers {
-			if e.next != deadState {
-				e.next = eff[e.next]
-				followers[tok] = e
-			}
-		}
-	}
-	return eff
-}
-
-func countTransitions[T comparable](corpus [][]T, cfg CompileConfig[T]) *transitionTable[T] {
-	table := &transitionTable[T]{
-		ids: make(map[string]stateID),
-		key: cfg.Key,
-	}
-	beginSeq := slices.Repeat([]T{cfg.Sentinels.Begin}, cfg.MaxStateSize)
-	table.intern(beginSeq) // StateID 0
-
-	for _, run := range corpus {
-		for o := cfg.MinStateSize; o <= cfg.MaxStateSize; o++ {
-			items := make([]T, 0, o+len(run)+1)
-			items = append(items, beginSeq[:o]...)
-			items = append(items, run...)
-			items = append(items, cfg.Sentinels.End)
-
-			for i := 0; i < len(run)+1; i++ {
-				window := items[i : i+o]
-				from := table.intern(window)
-				if o > cfg.MinStateSize {
-					table.backoff[from] = table.intern(window[1:])
-				}
-				follow := items[i+o]
-				next := deadState
-				if follow != cfg.Sentinels.End {
-					if o < cfg.MaxStateSize {
-						next = table.intern(items[i : i+o+1])
-					} else {
-						next = table.intern(items[i+1 : i+1+o])
-					}
-				}
-				table.record(from, follow, next)
-			}
-		}
-	}
-	return table
-}
-
-func flattenEdges[T comparable](counts []map[T]edgeCount) ([]compiledNode, []compiledEdge[T]) {
-	nodes := make([]compiledNode, len(counts))
-	var edges []compiledEdge[T]
-	for id, followers := range counts {
-		offset := uint32(len(edges))
-		var total uint32
-		for tok, e := range followers {
-			total += e.count
-			edges = append(edges, compiledEdge[T]{
-				cum:  total,
-				tok:  tok,
-				next: e.next,
-			})
-		}
-		nodes[id] = compiledNode{
-			offset: offset,
-			count:  uint32(len(edges)) - offset,
-		}
-	}
-	return nodes, edges
-}
-
+// Compile builds a CompiledChain from corpus
 func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T] {
-	// Default to MinSupport = 1
 	if cfg.MinSupport == 0 {
 		cfg.MinSupport = 1
 	}
-	// Default to MaxStateSize
 	if cfg.MinStateSize == 0 {
 		cfg.MinStateSize = cfg.MaxStateSize
 	}
 
 	table := countTransitions(corpus, cfg)
-	eff := resolveBackoff(table, cfg.MinSupport)
+	resolved := resolveBackoff(table, cfg.MinSupport)
 	nodes, edges := flattenEdges(table.counts)
 	return &CompiledChain[T]{
 		nodes:        nodes,
 		edges:        edges,
-		eff:          eff,
-		begin:        eff[0],
+		resolved:     resolved,
+		begin:        resolved[0],
 		minStateSize: cfg.MinStateSize,
 		maxStateSize: cfg.MaxStateSize,
 		sentinels:    cfg.Sentinels,
@@ -186,7 +63,7 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 	}
 }
 
-// CompiledChain[T] implements Transitioner[T]
+// Implements Transitioner[T]
 func (c *CompiledChain[T]) Sentinels() Sentinels[T] { return c.sentinels }
 func (c *CompiledChain[T]) Walk(seed []T) (func() (T, error), error) {
 	state, err := c.enter(seed)
@@ -194,10 +71,20 @@ func (c *CompiledChain[T]) Walk(seed []T) (func() (T, error), error) {
 		return nil, err
 	}
 	return func() (T, error) {
-		tok, next, err := c.step(state)
+		token, next, err := c.step(state)
 		state = next
-		return tok, err
+		return token, err
 	}, nil
+}
+
+func (c *CompiledChain[T]) Move(state []T) (T, error) {
+	id, err := c.enter(state)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	token, _, err := c.step(id)
+	return token, err
 }
 
 func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
@@ -205,7 +92,7 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 		if c.begin != deadState {
 			return c.begin, nil
 		}
-		if c.nodes[0].count > 0 {
+		if c.nodes[0].edgeCount > 0 {
 			return deadState, ErrInsufficientSupport
 		}
 		return deadState, ErrStateNotFound
@@ -213,13 +100,14 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 
 	padded := initState(c.maxStateSize, c.sentinels.Begin, seed)
 	sawLowSupport := false
-	for l := c.maxStateSize; l >= c.minStateSize; l-- {
-		id, ok := c.stateIDs[c.key(padded[len(padded)-l:])]
-		if !ok || c.nodes[id].count == 0 {
+	for order := c.maxStateSize; order >= c.minStateSize; order-- {
+		suffix := padded[len(padded)-order:]
+		id, ok := c.stateIDs[c.key(suffix)]
+		if !ok || c.nodes[id].edgeCount == 0 {
 			continue
 		}
-		if c.eff[id] != deadState {
-			return c.eff[id], nil
+		if c.resolved[id] != deadState {
+			return c.resolved[id], nil
 		}
 		sawLowSupport = true
 	}
@@ -228,53 +116,35 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 	}
 	return deadState, fmt.Errorf("barkov: state %v not in model: %w", seed, ErrStateNotFound)
 }
+
 func (c *CompiledChain[T]) step(from stateID) (T, stateID, error) {
 	if from == deadState {
 		var zero T
 		return zero, deadState, ErrInsufficientSupport
 	}
-	n := c.nodes[from]
-	if n.count == 0 {
+	node := c.nodes[from]
+	if node.edgeCount == 0 {
 		var zero T
 		return zero, 0, ErrStateNotFound
 	}
-	if n.count == 1 {
-		e := c.edges[n.offset]
-		return e.tok, e.next, nil
+	if node.edgeCount == 1 {
+		edge := c.edges[node.edgeOffset]
+		return edge.token, edge.next, nil
 	}
-	edges := c.edges[n.offset : n.offset+n.count]
-	e := edges[pickCompiledEdge(edges)]
-	return e.tok, e.next, nil
-}
-
-// CompiledChain[T] implements Transitioner[T]
-func (c *CompiledChain[T]) Move(state []T) (T, error) {
-	id, err := c.enter(state)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	tok, _, err := c.step(id)
-	return tok, err
+	edges := c.edges[node.edgeOffset : node.edgeOffset+node.edgeCount]
+	edge := edges[pickCompiledEdge(edges)]
+	return edge.token, edge.next, nil
 }
 
 func pickCompiledEdge[T comparable](edges []compiledEdge[T]) int {
-	r := rand.Uint32N(edges[len(edges)-1].cum)
+	roll := rand.Uint32N(edges[len(edges)-1].cumWeight)
+	// if the slice is <= 16 then this is faster
 	if len(edges) <= 16 {
 		for i := range edges {
-			if edges[i].cum > r {
+			if edges[i].cumWeight > roll {
 				return i
 			}
 		}
 	}
-	lo, hi := 0, len(edges)-1
-	for lo < hi {
-		mid := int(uint(lo+hi) >> 1)
-		if edges[mid].cum > r {
-			hi = mid
-		} else {
-			lo = mid + 1
-		}
-	}
-	return lo
+	return sort.Search(len(edges), func(i int) bool { return edges[i].cumWeight > roll })
 }

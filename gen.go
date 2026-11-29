@@ -2,23 +2,21 @@ package barkov
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"iter"
-	"sync"
 )
 
-// Stream tokens from a generation attempt as an iter.Seq2
-// On first non-nil error the iterator stops yielding
+// GenIter streams tokens from a generation attempt as an iter.Seq2
+// On the first non-nil error the iterator stops yielding
 // ctx cancellation is checked between tokens
 func GenIter[T comparable](
 	ctx context.Context,
 	chain Transitioner[T],
 	opts ...GenOption[T],
 ) iter.Seq2[T, error] {
-	cfg := &genConfig[T]{}
+	var cfg genConfig[T]
 	for _, opt := range opts {
-		opt(cfg)
+		opt(&cfg)
 	}
 	if cfg.parallelism > 1 {
 		return genIterThreaded(ctx, chain, cfg)
@@ -26,7 +24,7 @@ func GenIter[T comparable](
 	return genIterSingle(ctx, chain, cfg)
 }
 
-// Gen collects a generated sequence into a slice.
+// Gen collects a generated sequence into a slice
 func Gen[T comparable](
 	ctx context.Context,
 	chain Transitioner[T],
@@ -39,17 +37,10 @@ func Gen[T comparable](
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if cfg.parallelism <= 1 {
-		return genSingle(ctx, chain, cfg)
+	if cfg.parallelism > 1 {
+		return genThreaded(ctx, chain, cfg)
 	}
-	out := make([]T, 0, 32)
-	for tok, err := range genIterThreaded(ctx, chain, &cfg) {
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, tok)
-	}
-	return out, nil
+	return genSingle(ctx, chain, cfg)
 }
 
 func initState[T comparable](stateSize int, begin T, seed []T) []T {
@@ -110,7 +101,7 @@ func genSingle[T comparable](
 func genIterSingle[T comparable](
 	ctx context.Context,
 	chain Transitioner[T],
-	cfg *genConfig[T],
+	cfg genConfig[T],
 ) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		step, err := chain.Walk(cfg.seed)
@@ -169,92 +160,6 @@ func genIterSingle[T comparable](
 			if !yield(next, nil) {
 				return
 			}
-		}
-	}
-}
-
-// genIterThreaded fans out workers to generate in parallel
-// First worker to complete successfully wins
-func genIterThreaded[T comparable](
-	ctx context.Context,
-	chain Transitioner[T],
-	cfg *genConfig[T],
-) iter.Seq2[T, error] {
-	return func(yield func(T, error) bool) {
-		type result struct {
-			tokens []T
-			err    error
-		}
-
-		// Create a cancellable context for workers
-		workerCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-
-		resultCh := make(chan result, cfg.parallelism)
-		var wg sync.WaitGroup
-
-		// Launch workers
-		for range cfg.parallelism {
-			wg.Go(func() {
-
-				workerCfg := genConfig[T]{
-					seed:      cfg.seed,
-					validator: cfg.validator,
-				}
-				tokens, err := genSingle(workerCtx, chain, workerCfg)
-				if err != nil {
-					select {
-					case resultCh <- result{err: err}:
-					case <-workerCtx.Done():
-					}
-					return
-				}
-
-				select {
-				case resultCh <- result{tokens: tokens}:
-				case <-workerCtx.Done():
-				}
-			})
-		}
-
-		// Close result channel when all workers are done
-		go func() {
-			wg.Wait()
-			close(resultCh)
-		}()
-
-		// Collect results, return first success
-		var lastErr error
-		successCount := 0
-		failCount := 0
-
-		for res := range resultCh {
-			if res.err != nil {
-				lastErr = res.err
-				failCount++
-				// If it's a non-retryable error, cancel other workers
-				if errors.Is(res.err, ErrStateNotFound) {
-					cancel()
-				}
-				continue
-			}
-
-			// Success! Cancel other workers and replay tokens
-			successCount++
-			cancel()
-
-			for _, tok := range res.tokens {
-				if !yield(tok, nil) {
-					return
-				}
-			}
-			return
-		}
-
-		// All workers failed
-		if lastErr != nil {
-			var zero T
-			yield(zero, lastErr)
 		}
 	}
 }
