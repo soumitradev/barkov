@@ -134,7 +134,7 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 }
 
 // CompiledChain[T] implements Transitioner[T]
-func (c *CompiledChain[T]) StateSize() int { return c.stateSize }
+func (c *CompiledChain[T]) Sentinels() Sentinels[T] { return c.sentinels }
 func (c *CompiledChain[T]) Walk(seed []T) (func() (T, error), error) {
 	state, err := c.Enter(seed)
 	if err != nil {
@@ -146,7 +146,8 @@ func (c *CompiledChain[T]) Walk(seed []T) (func() (T, error), error) {
 		return tok, err
 	}, nil
 }
-func (c *CompiledChain[T]) Sentinels() Sentinels[T] { return c.sentinels }
+
+func (c *CompiledChain[T]) StateSize() int { return c.stateSize }
 func (c *CompiledChain[T]) Enter(seed []T) (StateID, error) {
 	if len(seed) == 0 {
 		if c.nodes[c.begin].count == 0 {

@@ -19,7 +19,7 @@ func TestChainBuildRaw(t *testing.T) {
 		{"the", "quick", "brown", "fox"},
 		{"the", "lazy", "dog"},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	// Verify model has expected states
 	beginState := joinKey([]string{BEGIN, BEGIN})
@@ -47,7 +47,7 @@ func TestChainMove(t *testing.T) {
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{{"a", "b", "c"}}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	// Valid state should return a token
 	state := []string{"a", "b"}
@@ -86,7 +86,7 @@ func TestChainWithIntTokens(t *testing.T) {
 		{1, 2, 3},
 		{1, 2, 4},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	// Verify model was built
 	if len(chain.Model) == 0 {

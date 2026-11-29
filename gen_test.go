@@ -19,7 +19,7 @@ func TestGenSingleThreaded(t *testing.T) {
 		{"a", "b", "d"},
 		{"a", "b", "e"},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	ctx := context.Background()
 	result, err := Gen(ctx, chain)
@@ -47,7 +47,7 @@ func TestGenWithSeed(t *testing.T) {
 	corpus := [][]string{
 		{"a", "b", "c"},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	ctx := context.Background()
 	result, err := Gen(ctx, chain, WithSeed([]string{"a", "b"}))
@@ -74,7 +74,7 @@ func TestGenWithValidator(t *testing.T) {
 	corpus := [][]string{
 		{"a", "b", "c", "d"},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	// Validator that rejects any n-gram containing "c"
 	validator := func(gram []string) bool {
@@ -106,7 +106,7 @@ func TestGenContextCancellation(t *testing.T) {
 	corpus := [][]string{
 		{"a", "b", "c", "d", "e", "f", "g"},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	// Cancel the context immediately
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,7 +131,7 @@ func TestGenIterEarlyBreak(t *testing.T) {
 	corpus := [][]string{
 		{"a", "b", "c", "d", "e"},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	ctx := context.Background()
 	count := 0
@@ -163,7 +163,7 @@ func TestGenThreaded(t *testing.T) {
 		{"the", "lazy", "dog"},
 		{"a", "b", "c"},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -186,7 +186,7 @@ func TestGenStateNotFound(t *testing.T) {
 	}
 	chain := NewChain(cfg)
 	// Empty corpus
-	chain.BuildRaw([][]string{})
+	chain.Build([][]string{})
 
 	ctx := context.Background()
 	_, err := Gen(ctx, chain)
@@ -209,7 +209,7 @@ func TestGenWithIntTokens(t *testing.T) {
 		{1, 2, 3},
 		{1, 2, 4},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	ctx := context.Background()
 	result, err := Gen(ctx, chain)
@@ -238,7 +238,7 @@ func TestGenWithAcceptingValidator(t *testing.T) {
 		{1, 2, 3},
 		{1, 2, 4},
 	}
-	chain.BuildRaw(corpus)
+	chain.Build(corpus)
 
 	ctx := context.Background()
 	out, err := Gen(ctx, chain, WithValidator(func([]int) bool { return true }))

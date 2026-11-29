@@ -28,7 +28,7 @@ type ChainConfig[T comparable] struct {
 // Chain is the generic markov chain type
 type Chain[T comparable] struct {
 	Model     map[string]map[T]uint32
-	stateSize int
+	StateSize int
 	sentinels Sentinels[T]
 	key       func(state []T) string
 
@@ -36,6 +36,7 @@ type Chain[T comparable] struct {
 	beginCumDist []uint32
 }
 
+// WalkWindow is a helper function to help define Walk easily
 func WalkWindow[T comparable](
 	stateSize int,
 	begin T,
@@ -58,15 +59,15 @@ func WalkWindow[T comparable](
 func NewChain[T comparable](cfg ChainConfig[T]) *Chain[T] {
 	return &Chain[T]{
 		Model:     make(map[string]map[T]uint32),
-		stateSize: cfg.StateSize,
+		StateSize: cfg.StateSize,
 		sentinels: cfg.Sentinels,
 		key:       cfg.Key,
 	}
 }
 
-// BuildRaw constructs the chain from a pre-encoded corpus
-func (c *Chain[T]) BuildRaw(corpus [][]T) *Chain[T] {
-	beginSeq := make([]T, c.stateSize)
+// Build constructs the chain from a corpus
+func (c *Chain[T]) Build(corpus [][]T) *Chain[T] {
+	beginSeq := make([]T, c.StateSize)
 	for i := range beginSeq {
 		beginSeq[i] = c.sentinels.Begin
 	}
@@ -77,7 +78,7 @@ func (c *Chain[T]) BuildRaw(corpus [][]T) *Chain[T] {
 			maxLen = len(run)
 		}
 	}
-	items := make([]T, 0, c.stateSize+maxLen+1)
+	items := make([]T, 0, c.StateSize+maxLen+1)
 
 	for _, run := range corpus {
 		items = items[:0]
@@ -86,8 +87,8 @@ func (c *Chain[T]) BuildRaw(corpus [][]T) *Chain[T] {
 		items = append(items, c.sentinels.End)
 
 		for i := 0; i < len(run)+1; i++ {
-			state := c.key(items[i : i+c.stateSize])
-			follow := items[i+c.stateSize]
+			state := c.key(items[i : i+c.StateSize])
+			follow := items[i+c.StateSize]
 
 			if _, ok := c.Model[state]; !ok {
 				c.Model[state] = make(map[T]uint32)
@@ -101,7 +102,7 @@ func (c *Chain[T]) BuildRaw(corpus [][]T) *Chain[T] {
 }
 
 func (c *Chain[T]) precomputeBeginState() {
-	beginSeq := make([]T, c.stateSize)
+	beginSeq := make([]T, c.StateSize)
 	for i := range beginSeq {
 		beginSeq[i] = c.sentinels.Begin
 	}
@@ -112,11 +113,10 @@ func (c *Chain[T]) precomputeBeginState() {
 }
 
 // Implements Transitioner[T]
-func (c *Chain[T]) StateSize() int { return c.stateSize }
-func (c *Chain[T]) Walk(seed []T) (func() (T, error), error) {
-	return WalkWindow(c.stateSize, c.sentinels.Begin, seed, c.Move), nil
-}
 func (c *Chain[T]) Sentinels() Sentinels[T] { return c.sentinels }
+func (c *Chain[T]) Walk(seed []T) (func() (T, error), error) {
+	return WalkWindow(c.StateSize, c.sentinels.Begin, seed, c.Move), nil
+}
 
 // Move transitions from a state to the chosen next token
 // Returns ErrStateNotFound (wrapped with the state) if the state doesn't exist
@@ -144,7 +144,7 @@ func (c *Chain[T]) distribution(state []T) ([]T, []uint32, error) {
 }
 
 func (c *Chain[T]) isBeginState(state []T) bool {
-	if len(state) != c.stateSize {
+	if len(state) != c.StateSize {
 		return false
 	}
 	for _, tok := range state {
@@ -185,7 +185,7 @@ type CompressedChain[T comparable] struct {
 	Model     map[string]ChoicesIndex
 	Choices   []T
 	CumDist   []uint32
-	stateSize int
+	StateSize int
 	sentinels Sentinels[T]
 	key       func(state []T) string
 }
@@ -201,7 +201,7 @@ func (c *Chain[T]) Compress() *CompressedChain[T] {
 	}
 
 	cc := &CompressedChain[T]{
-		stateSize: c.stateSize,
+		StateSize: c.StateSize,
 		sentinels: c.sentinels,
 		key:       c.key,
 		Model:     make(map[string]ChoicesIndex, len(c.Model)),
@@ -223,11 +223,11 @@ func (c *Chain[T]) Compress() *CompressedChain[T] {
 }
 
 // Implements Transitioner[T]
-func (cc *CompressedChain[T]) StateSize() int { return cc.stateSize }
-func (cc *CompressedChain[T]) Walk(seed []T) (func() (T, error), error) {
-	return WalkWindow(cc.stateSize, cc.sentinels.Begin, seed, cc.Move), nil
-}
 func (cc *CompressedChain[T]) Sentinels() Sentinels[T] { return cc.sentinels }
+func (cc *CompressedChain[T]) Walk(seed []T) (func() (T, error), error) {
+	return WalkWindow(cc.StateSize, cc.sentinels.Begin, seed, cc.Move), nil
+}
+
 func (cc *CompressedChain[T]) Pick(idx ChoicesIndex) T {
 	if idx.Count == 1 {
 		return cc.Choices[idx.Offset]
@@ -262,10 +262,4 @@ func InitChain(stateSize int) *Chain[string] {
 // or two states can share a key
 func joinKey(state []string) string {
 	return strings.Join(state, SEP)
-}
-
-// Build constructs the chain from a corpus
-// This is a convenience wrapper around BuildRaw for backwards compatibility with the original API
-func (c *Chain[T]) Build(corpus [][]T) *Chain[T] {
-	return c.BuildRaw(corpus)
 }

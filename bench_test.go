@@ -57,7 +57,7 @@ func init() {
 	testChain = InitChain(4).Build(testCorpus)
 	testCompressed = testChain.Compress()
 
-	testValidator = novelNGrams(testCorpus, testChain.StateSize()+2)
+	testValidator = novelNGrams(testCorpus, testChain.StateSize+2)
 
 	// Find a seed state with low END-transition probability so seeded benchmarks
 	// produce full sentences rather than fast-failing with ErrSentenceTooShort
@@ -67,7 +67,7 @@ func init() {
 		}
 		// Take a 4-gram from the middle of a long sentence
 		mid := len(tokens) / 2
-		state := joinKey(tokens[mid : mid+testChain.stateSize])
+		state := joinKey(tokens[mid : mid+testChain.StateSize])
 		choices, ok := testChain.Model[state]
 		if !ok {
 			continue
@@ -80,7 +80,7 @@ func init() {
 			}
 		}
 		if total >= 5 && float64(endCount)/float64(total) < 0.15 {
-			testSeedTokens = tokens[mid : mid+testChain.stateSize]
+			testSeedTokens = tokens[mid : mid+testChain.StateSize]
 			break
 		}
 	}
