@@ -64,12 +64,12 @@ func Build(stateSize int, corpus [][]TokenID) *barkov.CompiledChain[TokenID] {
 	return barkov.Compile(corpus, barkov.CompileConfig[TokenID]{
 		MaxStateSize: stateSize,
 		Sentinels:    barkov.Sentinels[TokenID]{Begin: BEGIN_TOKEN, End: END_TOKEN},
-		Key:          packedKey,
+		Key:          PackedKey,
 	})
 }
 
-// Just a way to pack tokenIDs into string
-func packedKey(state []TokenID) string {
+// PackedKey packs token IDs into a string key for Chain or CompiledChain
+func PackedKey(state []TokenID) string {
 	buf := make([]byte, 0, 4*len(state))
 	for _, id := range state {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(id))

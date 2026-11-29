@@ -197,8 +197,8 @@ func flattenEdges[T comparable](counts []map[T]edgeCount, followerOrder [][]T) (
 			nexts = append(nexts, entry.next)
 		}
 		nodes[id] = compiledNode{
-			edgeOffset: edgeOffset,
-			edgeCount:  uint32(len(edges)) - edgeOffset,
+			EdgeOffset: edgeOffset,
+			EdgeCount:  uint32(len(edges)) - edgeOffset,
 		}
 	}
 	return nodes, edges, nexts

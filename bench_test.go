@@ -58,7 +58,7 @@ func init() {
 	testCompiled = Compile(testCorpus, CompileConfig[string]{
 		MaxStateSize: 4,
 		Sentinels:    Sentinels[string]{Begin: BEGIN, End: END},
-		Key:          joinKey,
+		Key:          JoinKey,
 	})
 
 	testValidator = novelNGrams(testCorpus, testChain.StateSize+2)
@@ -71,7 +71,7 @@ func init() {
 		}
 		// Take a 4-gram from the middle of a long sentence
 		mid := len(tokens) / 2
-		state := joinKey(tokens[mid : mid+testChain.StateSize])
+		state := JoinKey(tokens[mid : mid+testChain.StateSize])
 		choices, ok := testChain.Model[state]
 		if !ok {
 			continue
@@ -102,7 +102,7 @@ func BenchmarkCompile(b *testing.B) {
 	cfg := CompileConfig[string]{
 		MaxStateSize: 4,
 		Sentinels:    Sentinels[string]{Begin: BEGIN, End: END},
-		Key:          joinKey,
+		Key:          JoinKey,
 	}
 	for b.Loop() {
 		Compile(testCorpus, cfg)

@@ -14,7 +14,7 @@ func TestChainBuildRaw(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 
@@ -25,7 +25,7 @@ func TestChainBuildRaw(t *testing.T) {
 	chain.Build(corpus)
 
 	// Verify model has expected states
-	beginState := joinKey([]string{BEGIN, BEGIN})
+	beginState := JoinKey([]string{BEGIN, BEGIN})
 	if _, ok := chain.Model[beginState]; !ok {
 		t.Errorf("expected begin state %q in model", beginState)
 	}
@@ -36,7 +36,7 @@ func TestChainBuildRaw(t *testing.T) {
 	}
 
 	// "the quick" should lead to "brown"
-	theQuickState := joinKey([]string{"the", "quick"})
+	theQuickState := JoinKey([]string{"the", "quick"})
 	if chain.Model[theQuickState]["brown"] != 1 {
 		t.Errorf("expected 'brown' after 'the quick'")
 	}
@@ -46,7 +46,7 @@ func TestChainStartAndChoices(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{{"a", "b", "c"}}
@@ -118,7 +118,7 @@ func TestJoinKeyDistinguishesStates(t *testing.T) {
 	}
 	seen := make(map[string][]string)
 	for _, state := range states {
-		key := joinKey(state)
+		key := JoinKey(state)
 		if prev, ok := seen[key]; ok {
 			t.Errorf("%v and %v share key %q", prev, state, key)
 		}

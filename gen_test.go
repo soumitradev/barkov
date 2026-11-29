@@ -11,7 +11,7 @@ func TestGenSingleThreaded(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{
@@ -41,7 +41,7 @@ func TestGenWithSeed(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{
@@ -68,7 +68,7 @@ func TestGenWithValidator(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{
@@ -100,7 +100,7 @@ func TestGenContextCancellation(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{
@@ -125,7 +125,7 @@ func TestGenIterEarlyBreak(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{
@@ -155,7 +155,7 @@ func TestGenThreaded(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	corpus := [][]string{
@@ -182,7 +182,7 @@ func TestGenStateNotFound(t *testing.T) {
 	cfg := ChainConfig[string]{
 		StateSize: 2,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	}
 	chain := NewChain(cfg)
 	// Empty corpus

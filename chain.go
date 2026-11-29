@@ -192,12 +192,12 @@ func InitChain(stateSize int) *Chain[string] {
 	return NewChain(ChainConfig[string]{
 		StateSize: stateSize,
 		Sentinels: Sentinels[string]{Begin: BEGIN, End: END},
-		Key:       joinKey,
+		Key:       JoinKey,
 	})
 }
 
-// joinKey is the default key for string chains. Tokens must not contain SEP,
+// JoinKey is the default key for string chains. Tokens must not contain SEP,
 // or two states can share a key
-func joinKey(state []string) string {
+func JoinKey(state []string) string {
 	return strings.Join(state, SEP)
 }

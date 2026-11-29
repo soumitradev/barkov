@@ -8,8 +8,8 @@ type stateID uint32
 const deadState = ^stateID(0)
 
 type compiledNode struct {
-	edgeOffset uint32
-	edgeCount  uint32
+	EdgeOffset uint32
+	EdgeCount  uint32
 }
 
 type CompiledChain[T comparable] struct {
@@ -69,7 +69,7 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 		if c.begin != deadState {
 			return c.begin, nil
 		}
-		if c.nodes[0].edgeCount > 0 {
+		if c.nodes[0].EdgeCount > 0 {
 			return deadState, ErrInsufficientSupport
 		}
 		return deadState, ErrStateNotFound
@@ -106,13 +106,13 @@ func (w *compiledWalk[T]) Choices() ([]Edge[T], error) {
 		return nil, ErrInsufficientSupport
 	}
 	node := w.chain.nodes[w.state]
-	if node.edgeCount == 0 {
+	if node.EdgeCount == 0 {
 		return nil, ErrStateNotFound
 	}
-	return w.chain.edges[node.edgeOffset : node.edgeOffset+node.edgeCount], nil
+	return w.chain.edges[node.EdgeOffset : node.EdgeOffset+node.EdgeCount], nil
 }
 
 func (w *compiledWalk[T]) Advance(i int) {
 	node := w.chain.nodes[w.state]
-	w.state = w.chain.nexts[node.edgeOffset+uint32(i)]
+	w.state = w.chain.nexts[node.EdgeOffset+uint32(i)]
 }
