@@ -31,7 +31,7 @@ type compiledSnapshot[T comparable] struct {
 	MinStateSize int
 	MaxStateSize int
 	Sentinels    Sentinels[T]
-	StateIDs     map[uint64]stateID
+	StateIndex   []stateEntry
 }
 
 // Save writes the chain to w in a gob-encoded snapshot format
@@ -97,7 +97,7 @@ func (c *CompiledChain[T]) Save(w io.Writer) error {
 		MinStateSize: c.minStateSize,
 		MaxStateSize: c.maxStateSize,
 		Sentinels:    c.sentinels,
-		StateIDs:     c.stateIDs,
+		StateIndex:   c.stateIndex,
 	}
 	if err := gob.NewEncoder(w).Encode(&snap); err != nil {
 		return fmt.Errorf("barkov: encode compiled chain snapshot: %w", err)
@@ -132,7 +132,7 @@ func LoadCompiled[T comparable](r io.Reader, key func([]T) string) (*CompiledCha
 		minStateSize: snap.MinStateSize,
 		maxStateSize: snap.MaxStateSize,
 		sentinels:    snap.Sentinels,
-		stateIDs:     snap.StateIDs,
+		stateIndex:   snap.StateIndex,
 		hash:         func(state []T) uint64 { return hashStateKey(key(state)) },
 	}, nil
 }

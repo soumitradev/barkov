@@ -1,6 +1,9 @@
 package barkov
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // stateID is an index into CompiledChain.nodes
 type stateID uint32
@@ -23,7 +26,7 @@ type CompiledChain[T comparable] struct {
 	minStateSize int
 	maxStateSize int
 	sentinels    Sentinels[T]
-	stateIDs     map[uint64]stateID
+	stateIndex   []stateEntry // sorted by Hash for compact binary-search lookup
 	hash         func(state []T) uint64
 }
 
@@ -44,8 +47,9 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 	if cfg.MinSupport > 1 {
 		pruneDeadEnds(table, resolved, cfg.Sentinels.End)
 	}
-	nodes, edges, nexts := flattenEdges(table.followers)
+	nodes, edges, nexts := flattenEdges(table)
 	fallbacks := resolveFallbacks(table, resolved, nodes)
+	stateIndex := freezeStateIndex(table.ids)
 	return &CompiledChain[T]{
 		nodes:        nodes,
 		edges:        edges,
@@ -57,9 +61,25 @@ func Compile[T comparable](corpus [][]T, cfg CompileConfig[T]) *CompiledChain[T]
 		minStateSize: cfg.MinStateSize,
 		maxStateSize: cfg.MaxStateSize,
 		sentinels:    cfg.Sentinels,
-		stateIDs:     table.ids,
+		stateIndex:   stateIndex,
 		hash:         table.hash,
 	}
+}
+
+func (c *CompiledChain[T]) lookupState(h uint64) (stateID, bool) {
+	idx, ok := slices.BinarySearchFunc(c.stateIndex, h, func(e stateEntry, target uint64) int {
+		if e.Hash < target {
+			return -1
+		}
+		if e.Hash > target {
+			return 1
+		}
+		return 0
+	})
+	if !ok {
+		return deadState, false
+	}
+	return c.stateIndex[idx].ID, true
 }
 
 func (c *CompiledChain[T]) Sentinels() Sentinels[T] { return c.sentinels }
@@ -79,7 +99,7 @@ func (c *CompiledChain[T]) ChoicesAt(state []T) ([]Edge[T], error) {
 	if len(state) < c.minStateSize || len(state) > c.maxStateSize {
 		return nil, ErrStateNotFound
 	}
-	id, ok := c.stateIDs[c.hash(state)]
+	id, ok := c.lookupState(c.hash(state))
 	if !ok {
 		return nil, ErrStateNotFound
 	}
@@ -108,7 +128,7 @@ func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 	sawLowSupport := false
 	for order := c.maxStateSize; order >= c.minStateSize; order-- {
 		suffix := padded[len(padded)-order:]
-		id, ok := c.stateIDs[c.hash(suffix)]
+		id, ok := c.lookupState(c.hash(suffix))
 		if !ok {
 			continue
 		}
