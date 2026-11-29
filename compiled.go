@@ -64,6 +64,27 @@ func (c *CompiledChain[T]) Start(seed []T) (Walk[T], error) {
 	return &compiledWalk[T]{chain: c, state: id}, nil
 }
 
+// ChoicesAt returns the outgoing edges for the exact state (length in
+// [MinStateSize, MaxStateSize]) without backing off to shorter orders.
+// The returned slice is read-only.
+func (c *CompiledChain[T]) ChoicesAt(state []T) ([]Edge[T], error) {
+	if len(state) < c.minStateSize || len(state) > c.maxStateSize {
+		return nil, ErrStateNotFound
+	}
+	id, ok := c.stateIDs[c.key(state)]
+	if !ok {
+		return nil, ErrStateNotFound
+	}
+	if c.resolved[id] != id {
+		return nil, ErrInsufficientSupport
+	}
+	node := c.nodes[id]
+	if node.EdgeCount == 0 {
+		return nil, ErrStateNotFound
+	}
+	return c.edges[node.EdgeOffset : node.EdgeOffset+node.EdgeCount], nil
+}
+
 func (c *CompiledChain[T]) enter(seed []T) (stateID, error) {
 	if len(seed) == 0 {
 		if c.begin != deadState {

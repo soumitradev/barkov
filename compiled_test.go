@@ -156,6 +156,33 @@ func TestCompileDistinguishesInsufficientSupportFromNotFound(t *testing.T) {
 	}
 }
 
+func TestCompiledChoicesAtExactOrder(t *testing.T) {
+	corpus := [][]string{
+		{"a", "b", "c"},
+		{"w", "c"},
+		{"x", "b", "d"},
+		{"y", "b", "d"},
+	}
+	c := barkov.Compile(corpus, stringCompileCfg(1, 2, 2))
+
+	// Exact order-2 state "a b" exists but has support 1 (< 2): must not back off to "b"
+	if _, err := c.ChoicesAt([]string{"a", "b"}); !errors.Is(err, barkov.ErrInsufficientSupport) {
+		t.Errorf("ChoicesAt(a, b) = %v, want ErrInsufficientSupport", err)
+	}
+	// Exact order-1 state "b" has support 3: returns its edges directly
+	edges, err := c.ChoicesAt([]string{"b"})
+	if err != nil {
+		t.Fatalf("ChoicesAt(b): %v", err)
+	}
+	if len(edges) != 2 || edges[len(edges)-1].CumWeight != 3 {
+		t.Errorf("ChoicesAt(b) = %v, want 2 edges summing to 3", edges)
+	}
+	// Unseen state returns ErrStateNotFound
+	if _, err := c.ChoicesAt([]string{"z", "b"}); !errors.Is(err, barkov.ErrStateNotFound) {
+		t.Errorf("ChoicesAt(z, b) = %v, want ErrStateNotFound", err)
+	}
+}
+
 func TestWeightedTrainingAppliesWeightsWithoutInflatingSupport(t *testing.T) {
 	corpus := [][]string{
 		{"alpha", "beta", "boosted"},
