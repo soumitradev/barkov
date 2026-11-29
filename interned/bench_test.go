@@ -48,3 +48,14 @@ func BenchmarkGenInterned(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkGenCompiled(b *testing.B) {
+	vocab := interned.NewVocabulary()
+	chain := interned.Compile(4, vocab.InternCorpus(loadCorpus(b)))
+	ctx := context.Background()
+	for b.Loop() {
+		for range 10000 {
+			barkov.Gen(ctx, chain) //nolint
+		}
+	}
+}

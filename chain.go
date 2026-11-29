@@ -36,6 +36,24 @@ type Chain[T comparable] struct {
 	beginCumDist []uint32
 }
 
+func WalkWindow[T comparable](
+	stateSize int,
+	begin T,
+	seed []T,
+	move func([]T) (T, error),
+) func() (T, error) {
+	state := initState(stateSize, begin, seed)
+	return func() (T, error) {
+		tok, err := move(state)
+		if err != nil {
+			return tok, err
+		}
+		copy(state, state[1:])
+		state[len(state)-1] = tok
+		return tok, nil
+	}
+}
+
 // Make a chain with a config
 func NewChain[T comparable](cfg ChainConfig[T]) *Chain[T] {
 	return &Chain[T]{
@@ -94,7 +112,10 @@ func (c *Chain[T]) precomputeBeginState() {
 }
 
 // Implements Transitioner[T]
-func (c *Chain[T]) StateSize() int          { return c.stateSize }
+func (c *Chain[T]) StateSize() int { return c.stateSize }
+func (c *Chain[T]) Walk(seed []T) (func() (T, error), error) {
+	return WalkWindow(c.stateSize, c.sentinels.Begin, seed, c.Move), nil
+}
 func (c *Chain[T]) Sentinels() Sentinels[T] { return c.sentinels }
 
 // Move transitions from a state to the chosen next token
@@ -156,7 +177,7 @@ func chooseToken32(cumDist []uint32) int {
 // ChoicesIndex points into the flat Choices/CumDist arrays
 type ChoicesIndex struct {
 	Offset uint32
-	Count  uint16
+	Count  uint32
 }
 
 // CompressedChain uses a struct-of-arrays layout for cache performance
@@ -195,14 +216,17 @@ func (c *Chain[T]) Compress() *CompressedChain[T] {
 		cc.CumDist = append(cc.CumDist, cumDist...)
 		cc.Model[state] = ChoicesIndex{
 			Offset: offset,
-			Count:  uint16(len(keys)),
+			Count:  uint32(len(keys)),
 		}
 	}
 	return cc
 }
 
 // Implements Transitioner[T]
-func (cc *CompressedChain[T]) StateSize() int          { return cc.stateSize }
+func (cc *CompressedChain[T]) StateSize() int { return cc.stateSize }
+func (cc *CompressedChain[T]) Walk(seed []T) (func() (T, error), error) {
+	return WalkWindow(cc.stateSize, cc.sentinels.Begin, seed, cc.Move), nil
+}
 func (cc *CompressedChain[T]) Sentinels() Sentinels[T] { return cc.sentinels }
 func (cc *CompressedChain[T]) Pick(idx ChoicesIndex) T {
 	if idx.Count == 1 {

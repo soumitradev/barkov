@@ -70,8 +70,11 @@ func genSingle[T comparable](
 	chain Transitioner[T],
 	cfg genConfig[T],
 ) ([]T, error) {
+	step, err := chain.Walk(cfg.seed)
+	if err != nil {
+		return nil, err
+	}
 	sentinels := chain.Sentinels()
-	state := initState(chain.StateSize(), sentinels.Begin, cfg.seed)
 
 	out := make([]T, 0, 32)
 	for _, tok := range cfg.seed {
@@ -90,7 +93,7 @@ func genSingle[T comparable](
 			}
 		}
 
-		next, err := chain.Move(state)
+		next, err := step()
 		if err != nil {
 			return nil, err
 		}
@@ -101,8 +104,6 @@ func genSingle[T comparable](
 		if cfg.validator != nil && !cfg.validator(out) {
 			return nil, fmt.Errorf("barkov: n-gram failed validation: %w", ErrSentenceFailedValidation)
 		}
-		copy(state, state[1:])
-		state[len(state)-1] = next
 	}
 }
 
@@ -112,8 +113,13 @@ func genIterSingle[T comparable](
 	cfg *genConfig[T],
 ) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
+		step, err := chain.Walk(cfg.seed)
+		if err != nil {
+			var zero T
+			yield(zero, err)
+			return
+		}
 		sentinels := chain.Sentinels()
-		state := initState(chain.StateSize(), sentinels.Begin, cfg.seed)
 
 		var history []T
 		if cfg.validator != nil {
@@ -143,7 +149,7 @@ func genIterSingle[T comparable](
 				}
 			}
 
-			next, err := chain.Move(state)
+			next, err := step()
 			if err != nil {
 				var zero T
 				yield(zero, err)
@@ -163,8 +169,6 @@ func genIterSingle[T comparable](
 			if !yield(next, nil) {
 				return
 			}
-			copy(state, state[1:])
-			state[len(state)-1] = next
 		}
 	}
 }

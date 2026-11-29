@@ -65,6 +65,14 @@ type Chain struct {
 	*barkov.CompressedChain[TokenID]
 }
 
+// Pick overrides CompressedChain.Pick so inlined Count==1 states decode Offset as a TokenID.
+func (c *Chain) Pick(idx barkov.ChoicesIndex) TokenID {
+	if idx.Count == 1 {
+		return TokenID(idx.Offset)
+	}
+	return c.CompressedChain.Pick(idx)
+}
+
 func (c *Chain) Move(state []TokenID) (TokenID, error) {
 	// clever optimization to hold upto order 16 on the stack, spills to heap if bigger
 	var scratch [64]byte
@@ -77,12 +85,11 @@ func (c *Chain) Move(state []TokenID) (TokenID, error) {
 	if !ok {
 		return 0, fmt.Errorf("state %v not in model: %w", state, barkov.ErrStateNotFound)
 	}
-
-	// If there's only one choice, directly convert from TokenID
-	if idx.Count == 1 {
-		return TokenID(idx.Offset), nil
-	}
 	return c.Pick(idx), nil
+}
+
+func (c *Chain) Walk(seed []TokenID) (func() (TokenID, error), error) {
+	return barkov.WalkWindow(c.StateSize(), BEGIN_TOKEN, seed, c.Move), nil
 }
 
 func Build(stateSize int, corpus [][]TokenID) *Chain {
@@ -103,6 +110,14 @@ func Build(stateSize int, corpus [][]TokenID) *Chain {
 		}
 	}
 	return &Chain{compressed}
+}
+
+func Compile(stateSize int, corpus [][]TokenID) *barkov.CompiledChain[TokenID] {
+	return barkov.Compile(corpus, barkov.CompileConfig[TokenID]{
+		StateSize: stateSize,
+		Sentinels: barkov.Sentinels[TokenID]{Begin: BEGIN_TOKEN, End: END_TOKEN},
+		Key:       packedKey,
+	})
 }
 
 // Just a way to pack tokenIDs into string
